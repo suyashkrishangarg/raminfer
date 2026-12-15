@@ -626,10 +626,10 @@ std::wstring default_packed_path(const std::wstring& gguf) {
 namespace {
 std::filesystem::path packed_cache_dir() {
 #ifdef _WIN32
-    if (const wchar_t* la = _wgetenv(L"LOCALAPPDATA"); la && *la) return std::filesystem::path(la) / L"ramyainfer" / L"packed";
+    if (const wchar_t* la = _wgetenv(L"LOCALAPPDATA"); la && *la) return std::filesystem::path(la) / L"raminfer" / L"packed";
 #else
-    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) return std::filesystem::path(x) / "ramyainfer" / "packed";
-    if (const char* h = std::getenv("HOME"); h && *h) return std::filesystem::path(h) / ".cache" / "ramyainfer" / "packed";
+    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) return std::filesystem::path(x) / "raminfer" / "packed";
+    if (const char* h = std::getenv("HOME"); h && *h) return std::filesystem::path(h) / ".cache" / "raminfer" / "packed";
 #endif
     return {};
 }

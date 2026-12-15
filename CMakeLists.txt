@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
-project(ramyainference LANGUAGES C CXX)
+project(raminfer LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64|amd64")
-    message(FATAL_ERROR "ramyainference needs an x86-64 CPU (the hot kernels are x86 JIT code).")
+    message(FATAL_ERROR "raminfer needs an x86-64 CPU (the hot kernels are x86 JIT code).")
 endif()
 
 if(WIN32)
@@ -112,13 +112,13 @@ add_custom_command(
     COMMENT "Embedding the llama.cpp web UI"
     VERBATIM)
 
-add_executable(ramyainfer src/app/main.cpp src/app/server.cpp src/app/api_compat.cpp src/app/engine.cpp src/app/chat_cli.cpp src/app/model_store.cpp
+add_executable(raminfer src/app/main.cpp src/app/server.cpp src/app/api_compat.cpp src/app/engine.cpp src/app/chat_cli.cpp src/app/model_store.cpp
                ${LLAMA_UI_CPP})
-target_include_directories(ramyainfer PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_include_directories(ramyainfer PRIVATE ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(ramyainfer PRIVATE winfer_core)
+target_include_directories(raminfer PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(raminfer PRIVATE ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(raminfer PRIVATE winfer_core)
 if(WIN32)
-    target_link_libraries(ramyainfer PRIVATE ws2_32 shell32 ole32)
+    target_link_libraries(raminfer PRIVATE ws2_32 shell32 ole32)
 endif()
 
 add_executable(test_slice1 tests/test_slice1.cpp)

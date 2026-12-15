@@ -833,7 +833,7 @@ void test_mtp_head() {
     const wchar_t* tpath = model_file(L"Qwen3.5-0.8B-Q8_0.packed");
     const std::wstring hpath = std::filesystem::path(tpath).replace_filename(L"Qwen3.5-0.8B.mtp.safetensors").wstring();
     if (!std::filesystem::exists(tpath) || !std::filesystem::exists(hpath)) {
-        std::printf("[9b] SKIP: Qwen3.5-0.8B-Q8_0.packed and Qwen3.5-0.8B.mtp.safetensors (ramyainfer pull-mtp) needed\n");
+        std::printf("[9b] SKIP: Qwen3.5-0.8B-Q8_0.packed and Qwen3.5-0.8B.mtp.safetensors (raminfer pull-mtp) needed\n");
         return;
     }
     std::printf("[9b] official MTP draft head: identical output, follow-up turns, sampling...\n");

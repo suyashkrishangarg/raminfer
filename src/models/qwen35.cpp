@@ -676,7 +676,7 @@ Result<void> Qwen35Model::load(const std::wstring& model_path, const Qwen35RunCo
         cfg_.n_layer_all = cfg_.n_layer;
     }
     // GGUF conversions usually drop the MTP layer that the original checkpoint has; --mtp-head (the checkpoint's
-    // mtp.* tensors, see `ramyainfer pull`) adds it back as one extra layer that lives only in RAM.
+    // mtp.* tensors, see `raminfer pull`) adds it back as one extra layer that lives only in RAM.
     synth_mtp_ = (!cfg_.has_mtp && !cfg.mtp_head.empty());
     if (synth_mtp_) { cfg_.has_mtp = true; cfg_.n_layer_all = cfg_.n_layer + 1; }
     cfg_.n_embd             = static_cast<uint32_t>(gf.get_u64(ak("embedding_length")).value_or(5120));
@@ -809,7 +809,7 @@ Result<void> Qwen35Model::load(const std::wstring& model_path, const Qwen35RunCo
         if (static_cast<GGMLType>(wt->src_type) == GGMLType::PQ2_0 && wt->pack_type == P_ROWPANEL8) {
             return fail(std::string("Stale .packed: PQ2_0 tensor '") + name +
                         "' uses the pre-bit-plane RowPanel8 layout; delete the .packed and re-run "
-                        "`ramyainfer pack <model.gguf>`");
+                        "`raminfer pack <model.gguf>`");
         }
         if (is_kquant(static_cast<GGMLType>(wt->src_type)) && wt->pack_type != P_ROWPANEL8_KQ &&
             std::string_view(name) != "token_embd.weight" &&
@@ -2162,7 +2162,7 @@ Result<size_t> Qwen35Model::deserialize_state(std::string_view blob, bool allow_
         return true;
     };
     StateHeader h{};
-    if (!get(&h, sizeof(h)) || std::memcmp(h.magic, kStateMagic, 7) != 0) return fail("not a ramyainfer state file");
+    if (!get(&h, sizeof(h)) || std::memcmp(h.magic, kStateMagic, 7) != 0) return fail("not a raminfer state file");
     if (h.magic[7] != state_magic_tail(kv_type_))
         return fail(std::string("this state was saved with a different cache type (now: --cache-type ") +
                     kv_cache_type_name(kv_type_) + ")");

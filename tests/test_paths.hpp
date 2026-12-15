@@ -14,7 +14,7 @@ inline const wchar_t* model_file(const wchar_t* name) {
         if (dir.back() != L'/' && dir.back() != L'\\') dir.push_back(L'/');
     } else {
 #ifdef _WIN32
-        dir = L"C:\\Users\\suyash\\Downloads\\ramyainference\\models\\";
+        dir = L"C:\\Users\\suyash\\Downloads\\raminfer\\models\\";
 #else
         dir = L"models/";
 #endif

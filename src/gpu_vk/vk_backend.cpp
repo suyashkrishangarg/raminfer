@@ -146,9 +146,9 @@ Result<void> GpuVkBackend::init() {
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "ramyainference";
+    app.pApplicationName = "raminfer";
     app.applicationVersion = 1;
-    app.pEngineName = "ramyainfer";
+    app.pEngineName = "raminfer";
     app.engineVersion = 1;
     app.apiVersion = VK_API_VERSION_1_0;
 

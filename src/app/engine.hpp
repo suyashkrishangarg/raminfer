@@ -57,7 +57,7 @@ struct EngineOptions {
     // where it pays off: a dense model at least 5x its size), "off", or a model path.
     std::string   draft = "auto";
     // The model's own draft head (MTP), which GGUF files usually leave out: "auto" uses <base>.mtp.safetensors next
-    // to a Qwen3.5 model of 4B or more (`ramyainfer pull` fetches it) unless a draft model 10x smaller is there;
+    // to a Qwen3.5 model of 4B or more (`raminfer pull` fetches it) unless a draft model 10x smaller is there;
     // "off"; or a path.
     std::string   mtp_head = "auto";
     // DFlash block drafter (z-lab): "auto" uses <base>-DFlash*.gguf or a <base>-DFlash folder next to a Qwen3.5

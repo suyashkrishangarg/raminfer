@@ -1,6 +1,6 @@
 // Interactive chat in the terminal (like llama-cli's conversation mode).
 //
-//   ramyainfer chat [-m model] [--think off|low|medium|high] [--system "..."] [--temp 0.7] [-n 2048] [--ctx 4096]
+//   raminfer chat [-m model] [--think off|low|medium|high] [--system "..."] [--temp 0.7] [-n 2048] [--ctx 4096]
 //
 // The conversation is kept as the exact token history, so each new turn only computes the new tokens.
 // Ctrl+C stops the current reply; Ctrl+C at the prompt (or /exit) quits.
@@ -169,7 +169,7 @@ int run_chat(const ChatOptions& co) {
             std::fflush(stdout);
             auto ans = read_line();
             if (!ans || (trim(*ans) != "y" && trim(*ans) != "Y" && trim(*ans) != "yes")) return 1;
-            char a0[] = "ramyainfer", a1[] = "pull";
+            char a0[] = "raminfer", a1[] = "pull";
             std::string a2s = pick;
             char* av[] = {a0, a1, a2s.data(), nullptr};
             if (cmd_pull(3, av) != 0) return 1;
@@ -283,7 +283,7 @@ int run_chat(const ChatOptions& co) {
                 if (path.empty()) { std::printf("Use /image <file>, for example /image photo.jpg\n"); continue; }
                 if (!engine->can_see_images()) {
                     std::printf("This model cannot see images. It needs its vision file (mmproj-<model>-F16.gguf) in the\n"
-                                "models folder; 'ramyainfer pull <model>' downloads it for the models that have one.\n");
+                                "models folder; 'raminfer pull <model>' downloads it for the models that have one.\n");
                     continue;
                 }
                 std::ifstream f(std::filesystem::path(widen(path)), std::ios::binary);
@@ -437,7 +437,7 @@ int cmd_chat(int argc, char** argv, ChatOptions co) {
         else if (a == "--stats") co.show_stats = true;
         else if (a == "--gpu") { if (!vk::parse_gpu_mode(next(), co.engine.gpu_mode)) { std::fprintf(stderr, "--gpu takes auto|cuda|vk|off\n"); return 1; } }
         else if (a == "-h" || a == "--help") {
-            std::printf("ramyainfer chat [-m model] [--think off|low|medium|high] [--system \"instructions\"]\n"
+            std::printf("raminfer chat [-m model] [--think off|low|medium|high] [--system \"instructions\"]\n"
                         "                [--temp 0.7] [--top-p 0.8] [--top-k 20] [--min-p 0] [--seed N] [-n 2048]\n"
                         "                [--ctx 4096] [-t threads] [--gpu auto|cuda|vk|off] [--stats] [--no-color]\n"
                         "                [--draft auto|off|FILE] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH]\n"
@@ -448,7 +448,7 @@ int cmd_chat(int argc, char** argv, ChatOptions co) {
                         kSamplingFlagsHelp);
             return 0;
         } else {
-            std::fprintf(stderr, "Unknown option '%s' (see: ramyainfer chat --help)\n", a.c_str());
+            std::fprintf(stderr, "Unknown option '%s' (see: raminfer chat --help)\n", a.c_str());
             return 1;
         }
     }

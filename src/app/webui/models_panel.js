@@ -1,15 +1,15 @@
-// ramyainfer: the "Models" button and window added to the llama.cpp web page (see cmake/embed_llama_ui.cmake).
+// raminfer: the "Models" button and window added to the llama.cpp web page (see cmake/embed_llama_ui.cmake).
 // Four sections:
 //   This computer - every model found (models folder, the ones you added, LM Studio / Hugging Face / Downloads folders):
 //                   use one, show it in the file manager, add files and folders (system file picker).
 //   Discover      - live Hugging Face search; files with their size against this computer's memory; download.
 //   Downloads     - progress, cancel, resume, use.
-//   Account       - a Hugging Face token for private and gated models (kept by ramyainfer on this computer).
-// Talks to the /ramyainfer/ endpoints of src/app/server.cpp. Opens by itself when the page address ends in #models.
+//   Account       - a Hugging Face token for private and gated models (kept by raminfer on this computer).
+// Talks to the /raminfer/ endpoints of src/app/server.cpp. Opens by itself when the page address ends in #models.
 (function () {
   'use strict';
-  if (window.__ramyainferModels) return;
-  window.__ramyainferModels = true;
+  if (window.__raminferModels) return;
+  window.__raminferModels = true;
 
   var P = '#ri-m ';
   var css = [
@@ -166,7 +166,7 @@
 
   function api(path, body) {
     var opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
-    return fetch('/ramyainfer/' + path, opt).then(function (r) {
+    return fetch('/raminfer/' + path, opt).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (!r.ok) throw new Error((j.error && (j.error.message || j.error)) || ('HTTP ' + r.status));
         return j;
@@ -237,7 +237,7 @@
 
   // ---------------------------------------------------------------- shell
   var VIEWS = [['local', 'This computer', 'pc'], ['hub', 'Discover', 'globe'], ['dl', 'Downloads', 'down'], ['acct', 'Account', 'key']];
-  var TITLES = {local: ['On this computer', 'Every model ramyainfer found. Pick one to chat with it.'],
+  var TITLES = {local: ['On this computer', 'Every model raminfer found. Pick one to chat with it.'],
     hub: ['Discover on Hugging Face', 'Live search of GGUF models. Each file shows whether it fits this computer.'],
     dl: ['Downloads', 'Downloads keep going when you close this window.'],
     acct: ['Hugging Face account', 'Only needed for private models and gated models (ones that ask you to accept terms).']};
@@ -315,7 +315,7 @@
     var q = localQ.toLowerCase().trim();
     var list = lib.models.filter(function (m) { return !q || (m.name + ' ' + (m.folder || '')).toLowerCase().indexOf(q) >= 0; });
     if (!manage) scroll.appendChild(el('div', {class: 'ri-note', text: 'Models can be added and switched only on the computer ' +
-      'that runs ramyainfer (server on 127.0.0.1, the default, and without --no-switch).'}));
+      'that runs raminfer (server on 127.0.0.1, the default, and without --no-switch).'}));
     list.sort(function (a, b) { return (b.loaded - a.loaded) || a.name.localeCompare(b.name); });
     [['models', 'Models folder'], ['added', 'Added by you'], ['found', 'Found in other apps (LM Studio, Hugging Face, Downloads ...)']].forEach(function (g) {
       var part = list.filter(function (m) { return m.source === g[0]; });
@@ -341,7 +341,7 @@
     var qn = quantOf(m.name), fit = fitInfo(m.size_gb * 1e9);
     var meta = el('div', {class: 'ri-meta'}, [
       m.loaded ? tag('Chatting with it now', 'ri-ok') : null, tag(m.size_gb.toFixed(1) + ' GB'), qn ? tag(qn) : null,
-      /\.packed$/i.test(m.name) ? tag('Ready to run', '', 'Already in ramyainfer\'s fast format') : null,
+      /\.packed$/i.test(m.name) ? tag('Ready to run', '', 'Already in raminfer\'s fast format') : null,
       fit && fit.cls !== 'ri-ok' ? tag(fit.text, fit.cls, fit.title) : null]);
     var acts = [];
     if (manage) {
@@ -364,10 +364,10 @@
   }
 
   // ---------------------------------------------------------------- Hugging Face
-  // Signed in: through ramyainfer, which adds the token (so private models show). Otherwise straight from the browser.
+  // Signed in: through raminfer, which adds the token (so private models show). Otherwise straight from the browser.
   function hfGet(apiPath) {
     var signed = acct && acct.user;
-    return fetch(signed ? '/ramyainfer/hf?p=' + encodeURIComponent(apiPath) : HF + apiPath).then(function (x) {
+    return fetch(signed ? '/raminfer/hf?p=' + encodeURIComponent(apiPath) : HF + apiPath).then(function (x) {
       if (x.status === 401 || x.status === 404) throw new Error('Not found on Hugging Face' + (signed ? '' : ' (if it is private, sign in under Account)'));
       if (!x.ok) throw new Error('Hugging Face answered ' + x.status);
       return x.json();
@@ -448,9 +448,9 @@
     if (shown.length) scroll.appendChild(el('div', {class: 'ri-sec', text: (hub.q ? 'Results for "' + hub.q + '"' : 'GGUF models') + '  ·  ' + shown.length}));
     shown.forEach(function (r) { scroll.appendChild(hubCard(r)); });
     if (!shown.length && !hub.err) scroll.appendChild(el('div', {class: 'ri-empty'}, [el('b', {text: 'Nothing found'}),
-      hidden ? hidden + ' result(s) use a model type ramyainfer does not run yet.' : 'Try another name.']));
+      hidden ? hidden + ' result(s) use a model type raminfer does not run yet.' : 'Try another name.']));
     else if (hidden) scroll.appendChild(el('div', {class: 'ri-sub ri-wrap', style: 'text-align:center;margin-top:12px',
-      text: hidden + ' more use a model type ramyainfer does not run yet. Untick "Only models that run here" to see them.'}));
+      text: hidden + ' more use a model type raminfer does not run yet. Untick "Only models that run here" to see them.'}));
   }
 
   function hubCard(r) {
@@ -564,11 +564,11 @@
 
   function renderAccount(scroll) {
     if (!lib.can_manage) {
-      scroll.appendChild(el('div', {class: 'ri-note', text: 'The token can be set only on the computer that runs ramyainfer.'}));
+      scroll.appendChild(el('div', {class: 'ri-note', text: 'The token can be set only on the computer that runs raminfer.'}));
       return;
     }
     if (!acct) { scroll.appendChild(el('div', {class: 'ri-empty'}, [el('b', {text: 'Checking ...'})])); return; }
-    var src = {env: 'from the HF_TOKEN environment variable', saved: 'saved by ramyainfer', 'hf-cli': 'from the Hugging Face CLI'}[acct.source] || '';
+    var src = {env: 'from the HF_TOKEN environment variable', saved: 'saved by raminfer', 'hf-cli': 'from the Hugging Face CLI'}[acct.source] || '';
     if (acct.user) {
       scroll.appendChild(el('div', {class: 'ri-card ri-on'}, [el('div', {class: 'ri-row'}, [avatar(acct.user),
         el('div', {class: 'ri-main'}, [el('div', {class: 'ri-name', text: 'Signed in as ' + acct.user}), el('div', {class: 'ri-sub', text: 'Token ' + src})]),
@@ -596,8 +596,8 @@
             el('a', {class: 'ri-link', href: HF + '/settings/tokens', target: '_blank', rel: 'noopener', text: 'huggingface.co/settings/tokens'}),
             ' ("Read" access is enough), then paste it here.'])])]),
       el('div', {class: 'ri-form'}, [inp, btn('Sign in', 'ri-pri', save)]),
-      el('div', {class: 'ri-sub ri-wrap', text: 'The token stays on this computer, in your user settings folder, and ramyainfer sends it only to ' +
-        'huggingface.co. The command line way: ramyainfer login'})]));
+      el('div', {class: 'ri-sub ri-wrap', text: 'The token stays on this computer, in your user settings folder, and raminfer sends it only to ' +
+        'huggingface.co. The command line way: raminfer login'})]));
   }
 
   // ---------------------------------------------------------------- open / button

@@ -1,4 +1,4 @@
-// ramyainference CUDA kernels (compiled to PTX by scripts/gen_cuda_ptx.py; the PTX is embedded in the binary and
+// raminfer CUDA kernels (compiled to PTX by scripts/gen_cuda_ptx.py; the PTX is embedded in the binary and
 // JIT-compiled by the installed NVIDIA driver for whatever GPU it finds). No CUDA headers are used, so NVRTC can
 // compile this file stand-alone.
 //

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ramyainfer chat</title>
+<title>raminfer chat</title>
 <style>
 :root {
   --bg: #f7f7f8; --panel: #ffffff; --text: #1f2328; --muted: #656d76; --border: #d8dee4;
@@ -106,7 +106,7 @@ dialog .row button.primary { background: var(--accent); color: var(--accent-text
 </head>
 <body>
 <nav id="side" aria-label="Conversations">
-  <h1>ramyainfer</h1>
+  <h1>raminfer</h1>
   <button id="newchat">+ New chat</button>
   <div id="chats"></div>
   <div id="model">Connecting…</div>
@@ -440,7 +440,7 @@ async function send() {
     }
   } catch (e) {
     if (e.name === "AbortError") reply.error = "(stopped)";
-    else reply.error = "Problem: " + e.message + (e.message.includes("fetch") ? " (is the ramyainfer window still open?)" : "");
+    else reply.error = "Problem: " + e.message + (e.message.includes("fetch") ? " (is the raminfer window still open?)" : "");
   }
   controller = null;
   setBusy(false);
@@ -485,8 +485,8 @@ $("settings").addEventListener("close", () => {
 
 fetch("/props").then((r) => r.json()).then((p) => {
   $("model").textContent = (p.model_alias || "model") + " · " + p.n_ctx + " token memory";
-  document.title = (p.model_alias || "ramyainfer") + " · chat";
-}).catch(() => { $("model").textContent = "Cannot reach the server. Is the ramyainfer window open?"; });
+  document.title = (p.model_alias || "raminfer") + " · chat";
+}).catch(() => { $("model").textContent = "Cannot reach the server. Is the raminfer window open?"; });
 
 render();
 $("input").focus();

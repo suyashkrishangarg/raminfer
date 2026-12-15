@@ -1,6 +1,6 @@
 # Third-party notices
 
-ramyainfer includes the following open-source code (in `third_party/`). Their licenses require these notices to
+raminfer includes the following open-source code (in `third_party/`). Their licenses require these notices to
 accompany binary copies.
 
 ## Xbyak — JIT assembler for x86/x64 (https://github.com/herumi/xbyak)
@@ -49,7 +49,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## llama.cpp web UI ("Llama Chat") (https://github.com/ggml-org/llama.cpp, `ui/apps/chat`)
 
-The chat page served by `ramyainfer web` / `serve` is llama.cpp's prebuilt web UI, unmodified
+The chat page served by `raminfer web` / `serve` is llama.cpp's prebuilt web UI, unmodified
 (`third_party/llama-ui/`, tag b12669).
 
 MIT License

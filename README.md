@@ -1,4 +1,4 @@
-# ramyainference (`winfer`)
+# raminfer (`winfer`)
 
 A Windows-first, C++20 LLM inference engine designed from bare-metal physics to run dense, hybrid Gated DeltaNet, ternary (`PQ2_0` / `PTQ1_0`), and MoE models up to ~40B parameters with **zero silent quality loss** and **maximum hardware bandwidth utilization**.
 
@@ -8,21 +8,21 @@ A Windows-first, C++20 LLM inference engine designed from bare-metal physics to 
 
 ## Start here (no experience needed)
 
-1. **Download** `ramyainfer-windows-x64.zip` (or the Linux `.tar.gz`) from the [Releases page](https://github.com/suyashkrishangarg/ramyainference/releases), right-click it and choose **Extract All**.
-2. **Double-click `ramyainfer.exe`.** It offers to download a model (the AI's "brain", once). Type `y` and press Enter.
+1. **Download** `raminfer-windows-x64.zip` (or the Linux `.tar.gz`) from the [Releases page](https://github.com/suyashkrishangarg/raminfer/releases), right-click it and choose **Extract All**.
+2. **Double-click `raminfer.exe`.** It offers to download a model (the AI's "brain", once). Type `y` and press Enter.
 3. **Type your question** and press Enter. Everything runs on your computer; nothing you type is sent anywhere.
 
-Prefer your web browser? Open a terminal in that folder and type `ramyainfer web`. Want a bigger model? `ramyainfer pull` lists them and shows which fit your computer.
+Prefer your web browser? Open a terminal in that folder and type `raminfer web`. Want a bigger model? `raminfer pull` lists them and shows which fit your computer.
 
 The [Guide](GUIDE.md) explains every step in plain words, what to do if something goes wrong, and how to build the program yourself if the Releases page is still empty.
 
 | Command | What it does |
 |---|---|
-| `ramyainfer chat` | chat in the terminal (`--think low` to let it reason first, `/image photo.jpg` to show it a picture, Ctrl+C stops an answer) |
-| `ramyainfer web` | chat in your browser, with llama.cpp's chat page built in (chat list, pictures, thinking control, skip reasoning, stop, edit, regenerate) |
-| `ramyainfer serve` | server for other apps: OpenAI (`http://127.0.0.1:8080/v1`, chat and Responses), Anthropic (`/v1/messages`) and Ollama APIs, llama-server extras (`reasoning_content`, `timings`, `/props`, `/tokenize`) |
-| `ramyainfer pull [name]` | list / download tested models (with their vision file), or any GGUF on Hugging Face: `pull unsloth/Qwen3.5-4B-GGUF:Q8_0` |
-| `ramyainfer run`, `bench`, `tokenize` | raw prompts, benchmarks, token ids |
+| `raminfer chat` | chat in the terminal (`--think low` to let it reason first, `/image photo.jpg` to show it a picture, Ctrl+C stops an answer) |
+| `raminfer web` | chat in your browser, with llama.cpp's chat page built in (chat list, pictures, thinking control, skip reasoning, stop, edit, regenerate) |
+| `raminfer serve` | server for other apps: OpenAI (`http://127.0.0.1:8080/v1`, chat and Responses), Anthropic (`/v1/messages`) and Ollama APIs, llama-server extras (`reasoning_content`, `timings`, `/props`, `/tokenize`) |
+| `raminfer pull [name]` | list / download tested models (with their vision file), or any GGUF on Hugging Face: `pull unsloth/Qwen3.5-4B-GGUF:Q8_0` |
+| `raminfer run`, `bench`, `tokenize` | raw prompts, benchmarks, token ids |
 
 ---
 
@@ -30,7 +30,7 @@ The [Guide](GUIDE.md) explains every step in plain words, what to do if somethin
 
 Decode on MoE models larger than RAM depends on expert reads from the SSD and varies strongly with cache state (± up to 2–5 t/s between runs); our two-level expert cache (pinned frequency-protected arena + OS standby via buffered reads) keeps it ahead of llama.cpp's mmap, by a much wider margin when the SSD throttles. All numbers are measured back-to-back on Windows 11 x64 (`i5-13420H` 4P+4E, 16 GiB DDR5-4800, Intel UHD Graphics, NVMe SSD; CPU `-t 4` for reference engines); details and full verification logs in [progress.md](progress.md).
 
-| Model | Arch / Format | Test | ramyainfer | Reference engine (`llama.cpp`) | Delta |
+| Model | Arch / Format | Test | raminfer | Reference engine (`llama.cpp`) | Delta |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Qwen3.6-35B-A3B** (MoE > RAM) | `qwen35moe` / UD-Q4_K_M | `pp64` (cold, `-r 1`) | **46.18 t/s** | 9.62 t/s | **4.8×** |
 | **Qwen3.6-35B-A3B** (MoE > RAM) | `qwen35moe` / UD-Q4_K_M | `tg64` | **6.24–7.66 t/s** | 1.93–4.48 t/s | **~1.5–3.4×** (healthy SSD, alternating runs; high variance, I/O bound) |
@@ -65,7 +65,7 @@ Decode on MoE models larger than RAM depends on expert reads from the SSD and va
 - **Save and resume conversations (every model, Inkling 2 included):** `/save` and `/load` in `chat`, llama-server's `POST /slots/0?action=save|restore|erase` on the server; restored conversations continue without re-reading. Multi-turn chats on Qwen3.5-family hybrids re-use the cached conversation even though the template re-writes the last answer (DeltaNet state snapshot).
 - **Model switching without restart:** a request naming another model in `models` (file name, `pull` name or Ollama `name:latest`) loads it in place of the current one; `/v1/models` and `/api/tags` list them all.
 - **Pictures (vision):** Qwen3.5 models answer questions about images with their Qwen3-VL projector (`mmproj`): `/image` in `chat`, the attach button in `web`, OpenAI `image_url` parts and Ollama `images` on the server. Our CPU vision encoder is faster than llama.cpp's (448x320 picture: 355 vs 475 ms; 768x768: 2.07 vs 2.53 s on 0.8B's projector); follow-up questions reuse the cache, and different pictures never share cache entries.
-- **Pull any model:** `ramyainfer pull <owner>/<repo>[:QUANT]` downloads any GGUF from Hugging Face (resumable), plus its vision file. Private and gated repositories work after `ramyainfer login` (or `HF_TOKEN`, or the Hugging Face CLI's saved token); the token goes only to huggingface.co and never appears on a command line.
+- **Pull any model:** `raminfer pull <owner>/<repo>[:QUANT]` downloads any GGUF from Hugging Face (resumable), plus its vision file. Private and gated repositories work after `raminfer login` (or `HF_TOKEN`, or the Hugging Face CLI's saved token); the token goes only to huggingface.co and never appears on a command line.
 - **Models window in the web page:** every model on the computer, live Hugging Face search with a fits-in-memory bar per file, downloads with progress/resume, and Hugging Face sign-in (your private models appear in the search).
 - **Longer conversations in less memory:** `--cache-type q8_0` / `q4_0` stores the conversation memory (KV cache) in 8 or 4 bits: about 56% / 31% of the memory, same speed, answers checked on a multi-turn memory test.
 - **LoRA adapters:** `--lora <folder or file>[:scale]` loads Hugging Face PEFT adapters directly (no conversion) and llama.cpp GGUF LoRA files; several can be stacked. Probabilities match llama.cpp's to its no-adapter noise level on Qwen3.5-4B; about 4% slower with a rank-8 adapter on every layer.
@@ -90,7 +90,7 @@ Decode on MoE models larger than RAM depends on expert reads from the SSD and va
 
 ### Measured Speed vs `llama.cpp b12669` (`Qwen3-0.6B-Q8_0`, `-ngl 0`)
 
-| Metric | `ramyainfer.exe` (`-t 0` auto P+E) | `llama.cpp b12669` (`-t 4`) | Delta |
+| Metric | `raminfer.exe` (`-t 0` auto P+E) | `llama.cpp b12669` (`-t 4`) | Delta |
 | :--- | :--- | :--- | :--- |
 | **Model Load** | **`404.4 – 456.3 ms`** | `3482.19 ms` (`llama-completion`, default ctx) | **~7.6× – 8.6× faster** |
 | **Prefill (`pp512`)** | **`503.46 ± 3.88 t/s`** (`520.85` peak run) | `403.30 ± 8.97 t/s` | **+24.8% faster** |
@@ -100,7 +100,7 @@ Decode on MoE models larger than RAM depends on expert reads from the SSD and va
 | **Non-VNNI `--isa avx2` Prefill** | **`394.90 ± 6.70 t/s`** | `426.20 ± 1.68 t/s` (`alderlake` VNNI) | **Full 4×3 GEMM fallback** |
 | **Speculative Edit Prompt** | **`99.51 – 106.4 t/s`** (`OFF = 60.8 – 71.2`) | `61.0 t/s` (`ngram-simple`), `45.4` (`n=2,m=8`) | **+63% over `llama-cli` ngram** |
 
-> Hardware bandwidth check (`ramyainfer.exe bench-hw`): `4P + 4E` dynamic stealing pushes 256 MB Q8_0 GEMV to **`58.17 GB/s`** and 28-layer DRAM bursts to **`56.22 GB/s`** (`98%+` of the chip's measured `56.90 GB/s` 8-thread read limit on dual-channel DDR5-4800), with `lm_head` hitting `52.3 – 56.4 GB/s`.
+> Hardware bandwidth check (`raminfer.exe bench-hw`): `4P + 4E` dynamic stealing pushes 256 MB Q8_0 GEMV to **`58.17 GB/s`** and 28-layer DRAM bursts to **`56.22 GB/s`** (`98%+` of the chip's measured `56.90 GB/s` 8-thread read limit on dual-channel DDR5-4800), with `lm_head` hitting `52.3 – 56.4 GB/s`.
 
 ---
 
@@ -134,8 +134,8 @@ Open **PowerShell** (or **x64 Native Tools Command Prompt for VS 2022**):
 cmd /c "call `"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat`" && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build"
 
 # 2. Probe your CPU, hybrid topology, DDR5/RAM budget, GPU VRAM, and IoRing
-.\build\ramyainfer.exe probe
-.\build\ramyainfer.exe bench-hw
+.\build\raminfer.exe probe
+.\build\raminfer.exe bench-hw
 ```
 
 *(Adjust the `vcvars64.bat` path if you installed full Visual Studio Community/Pro instead of Build Tools.)*
@@ -144,18 +144,18 @@ cmd /c "call `"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC
 
 ```powershell
 # Chat (terminal / browser); without -m it uses the model in .\models or asks which one
-.\build\ramyainfer.exe pull qwen3.5-0.8b
-.\build\ramyainfer.exe chat
-.\build\ramyainfer.exe web
+.\build\raminfer.exe pull qwen3.5-0.8b
+.\build\raminfer.exe chat
+.\build\raminfer.exe web
 
 # Optional: pre-pack a GGUF into .packed (also auto-created if you pass .gguf directly to run/bench)
-.\build\ramyainfer.exe pack models\Qwen3.5-0.8B-Q8_0.gguf
+.\build\raminfer.exe pack models\Qwen3.5-0.8B-Q8_0.gguf
 
 # Generate text (use --speculate for lossless acceleration on edits/structured text)
-.\build\ramyainfer.exe run -m models\Qwen3.5-0.8B-Q8_0.packed -n 128 --speculate -p "Explain how a CPU cache works."
+.\build\raminfer.exe run -m models\Qwen3.5-0.8B-Q8_0.packed -n 128 --speculate -p "Explain how a CPU cache works."
 
 # Benchmark prefill (pp512) and decode (tg128)
-.\build\ramyainfer.exe bench -m models\Qwen3.5-0.8B-Q8_0.packed -p 512 -n 128 -r 3 -t 0 --profile
+.\build\raminfer.exe bench -m models\Qwen3.5-0.8B-Q8_0.packed -p 512 -n 128 -r 3 -t 0 --profile
 ```
 
 ### Linux (Colab, cloud machines, WSL)
@@ -165,11 +165,11 @@ The same sources build on x86-64 Linux with GCC 12+ or Clang 15+ (AVX2 CPU requi
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-./build/ramyainfer probe
+./build/raminfer probe
 RI_MODELS_DIR=$PWD/models ./build/test_slice2      # tests look for models in $RI_MODELS_DIR (default ./models)
 ```
 
-On Colab, `notebooks/colab_ramyainference.ipynb` does everything in one **Run all**: it builds this engine and llama.cpp (CUDA), downloads and packs every supported model (Qwen3 0.6B/8B, Qwen3.5 0.8B/4B, Ternary Bonsai 27B, the Looped-Qwen3.8 adapter, Qwen3-30B-A3B, Inkling 2 Mini, Qwen3.6-35B-A3B), runs all test suites, and benchmarks both engines on CPU and GPU. Large models are deleted after use to fit Colab's disk. It ends by printing one summary to share.
+On Colab, `notebooks/colab_raminfer.ipynb` does everything in one **Run all**: it builds this engine and llama.cpp (CUDA), downloads and packs every supported model (Qwen3 0.6B/8B, Qwen3.5 0.8B/4B, Ternary Bonsai 27B, the Looped-Qwen3.8 adapter, Qwen3-30B-A3B, Inkling 2 Mini, Qwen3.6-35B-A3B), runs all test suites, and benchmarks both engines on CPU and GPU. Large models are deleted after use to fit Colab's disk. It ends by printing one summary to share.
 
 For a quick GPU check (about 30–45 minutes), `notebooks/colab_gpu_quick.ipynb` downloads four small and mid models while the engine builds, then benchmarks both engines on the GPU only (`pp512`/`tg128`, empty and 4096-token context).
 
@@ -177,7 +177,7 @@ Status: all 7 test suites pass on Linux (Ubuntu 26.04, GCC 15, under WSL2), incl
 
 ### NVIDIA GPUs (CUDA backend, Windows + Linux) — first stage, limited hardware validation
 
-`--gpu cuda` (and `--gpu auto` when an NVIDIA driver is present) routes prefill matmuls to a CUDA backend. No CUDA toolkit is needed to build or run it: the kernels (`src/gpu_cuda/kernels/*.cu`) are compiled by `scripts/gen_cuda_ptx.py` (NVRTC and ptxas from pip) into ready-made machine code for each common GPU generation (sm_75 T4/RTX 20, sm_80 A100, sm_86 RTX 30, sm_89 RTX 40/L4, sm_90 H100, sm_120 RTX 50), which loads instantly, plus PTX that the driver compiles for any other GPU — Turing through Blackwell from one binary. `ramyainfer probe` shows which one was used and how long loading took. Machines without an NVIDIA driver report it as unavailable and use Vulkan or the CPU.
+`--gpu cuda` (and `--gpu auto` when an NVIDIA driver is present) routes prefill matmuls to a CUDA backend. No CUDA toolkit is needed to build or run it: the kernels (`src/gpu_cuda/kernels/*.cu`) are compiled by `scripts/gen_cuda_ptx.py` (NVRTC and ptxas from pip) into ready-made machine code for each common GPU generation (sm_75 T4/RTX 20, sm_80 A100, sm_86 RTX 30, sm_89 RTX 40/L4, sm_90 H100, sm_120 RTX 50), which loads instantly, plus PTX that the driver compiles for any other GPU — Turing through Blackwell from one binary. `raminfer probe` shows which one was used and how long loading took. Machines without an NVIDIA driver report it as unavailable and use Vulkan or the CPU.
 
 Status: on a Colab T4 every kernel matches the CPU reference; the decode GEMV streams Q8_0 weights at 232 GB/s (73% of the T4's ~320 GB/s). On an RTX 4050 Laptop (sm_89, 6 GiB VRAM, ~192 GB/s theoretical, 181–188.5 GB/s measured 128 MiB read ceiling), whole-model Q8_0 GPU decode (`--gpu auto` and `--gpu cuda`, `Qwen3-0.6B-Q8_0`) passes `test_cuda` and all 8 test suites bit-exact on batched verify `M=1..8` and lossless SuffixDecoding (`338.2 t/s` on edit prompt), reaching `231.26 ± 5.90 t/s` (up to `244.66 t/s`, ~87–91% of achievable DRAM read bandwidth including KV) vs `llama-bench -ngl 99` `213.77 ± 2.55 t/s` (`tg128`, `d=0`), and `127.87 ± 4.24 t/s` (`131.39 ± 1.51 t/s` warm) vs `llama-bench` `135.70 ± 1.07 t/s` (`d=4096`). For K-quant dense Qwen3 (`Qwen3-8B-Q4_K_M`, whole-model `36/36` GPU at `--ctx 1024`, `4754 MiB` VRAM), fused Q8_K norm/SwiGLU, `kq_coop8` / `kq_gemv_qkv_coop1` decode, `sm_80` INT8 Tensor-Core K-quant prefill (`matmul_sm80.cu`), and tiled causal GQA prefill attention push `pp512` `120.45 -> 1014.71 ± 4.04 t/s` (`8.4x`) and `tg128` `35.19 -> 36.11 ± 0.47 t/s` (`[35.6, 36.2, 36.5]`, `~93.5%` of achievable read BW despite `+2.78%` `P_ROWPANEL8_KQ` bytes) vs `llama-bench -ngl 99` `2001.31 ± 89.00` / `36.65 ± 0.04 t/s`.
 

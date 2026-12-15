@@ -1,9 +1,9 @@
 #pragma once
 // Finding and downloading models, for people who have never done it before.
 //
-//   ramyainfer pull                 list the models we know work, with what fits this computer
-//   ramyainfer pull qwen3.5-4b      download one into ./models (resumes if interrupted)
-//   ramyainfer chat / web           with no -m: use the model in ./models (or ask which one)
+//   raminfer pull                 list the models we know work, with what fits this computer
+//   raminfer pull qwen3.5-4b      download one into ./models (resumes if interrupted)
+//   raminfer chat / web           with no -m: use the model in ./models (or ask which one)
 
 #include <cstdint>
 #include <cctype>
@@ -50,9 +50,9 @@ const std::vector<CatalogModel>& model_catalog();
 // `web` and `serve` use it automatically for faster answers (same output). Returns true if the file is there.
 bool mtp_head_eligible(const std::string& base);
 bool fetch_mtp_head(const std::string& base);
-// ramyainfer pull-mtp <model file or base name>
+// raminfer pull-mtp <model file or base name>
 int cmd_pull_mtp(int argc, char** argv);
-// ramyainfer pull-dflash <model file or base name>: z-lab's DFlash drafter into <base>-DFlash/ next to the model
+// raminfer pull-dflash <model file or base name>: z-lab's DFlash drafter into <base>-DFlash/ next to the model
 int cmd_pull_dflash(int argc, char** argv);
 const CatalogModel* find_catalog_model(const std::string& name);
 
@@ -72,8 +72,8 @@ struct LocalModel {
 // apps download models to. Vision projectors, later parts of split models and files under 100 MB are left out.
 std::vector<LocalModel> find_local_models();
 
-// The model library: model files and folders you added (`ramyainfer models add`, or Models in the web page), kept in
-// %APPDATA%\ramyainfer\library.json (~/.config/ramyainfer/library.json on Linux).
+// The model library: model files and folders you added (`raminfer models add`, or Models in the web page), kept in
+// %APPDATA%\raminfer\library.json (~/.config/raminfer/library.json on Linux).
 struct ModelLibrary { std::vector<std::string> files, folders; }; // UTF-8 absolute paths
 ModelLibrary load_model_library();
 // Adds a model file (.gguf / .packed) or a folder to search. Returns "" or what is wrong with `path`.
@@ -88,11 +88,11 @@ std::string pick_model_path_dialog(bool folder);
 // Opens the file manager at `path` (the file selected), or at the folder itself.
 bool reveal_in_file_manager(const std::string& path);
 // Hugging Face access token (for private and gated repositories). Looked up in this order: the HF_TOKEN (or
-// HUGGING_FACE_HUB_TOKEN) environment variable, the one saved with `ramyainfer login` / the web page
-// (%APPDATA%\ramyainfer\hf_token), and the Hugging Face CLI's own (~/.cache/huggingface/token). It is only ever sent
+// HUGGING_FACE_HUB_TOKEN) environment variable, the one saved with `raminfer login` / the web page
+// (%APPDATA%\raminfer\hf_token), and the Hugging Face CLI's own (~/.cache/huggingface/token). It is only ever sent
 // to huggingface.co, and never on a command line. `source` gets "env", "saved", "hf-cli" or "".
 std::string hf_token(std::string* source = nullptr);
-// Saves (or with "" removes) the token in %APPDATA%\ramyainfer\hf_token. Returns "" or the error.
+// Saves (or with "" removes) the token in %APPDATA%\raminfer\hf_token. Returns "" or the error.
 std::string hf_token_save(const std::string& token);
 // The Hugging Face account name the token belongs to ("" if there is no token or it is not valid).
 std::string hf_whoami(long* http_code = nullptr);
@@ -100,7 +100,7 @@ std::string hf_whoami(long* http_code = nullptr);
 std::string curl_hf_auth(const std::string& url);
 // GET https://huggingface.co<api_path> (an /api/ path) with the token; "" on failure.
 std::string hf_api_get(const std::string& api_path, long* http_code = nullptr);
-// ramyainfer login [token] / ramyainfer logout
+// raminfer login [token] / raminfer logout
 int cmd_login(int argc, char** argv);
 int cmd_logout();
 
@@ -119,7 +119,7 @@ std::string hf_plan(const std::string& repo, const std::string& file, bool visio
 // `part_path` is set to the .part file being written (its size is the progress). Returns "" or the error.
 std::string hf_download(const HfFile& f, const std::atomic<bool>& cancel, std::string& part_path);
 
-// ramyainfer models [add <file or folder> | remove <path>]
+// raminfer models [add <file or folder> | remove <path>]
 int cmd_models(int argc, char** argv);
 
 // Picks the model for chat/web when -m was not given. Prints guidance and returns "" if there is none or

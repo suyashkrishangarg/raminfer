@@ -120,11 +120,11 @@ fs::path env_path(const char* name) {
 fs::path library_file() {
 #ifdef _WIN32
     const fs::path base = env_path("APPDATA");
-    return base.empty() ? fs::path() : base / "ramyainfer" / "library.json";
+    return base.empty() ? fs::path() : base / "raminfer" / "library.json";
 #else
     fs::path base = env_path("XDG_CONFIG_HOME");
     if (base.empty() && !env_path("HOME").empty()) base = env_path("HOME") / ".config";
-    return base.empty() ? fs::path() : base / "ramyainfer" / "library.json";
+    return base.empty() ? fs::path() : base / "raminfer" / "library.json";
 #endif
 }
 
@@ -398,13 +398,13 @@ std::string pick_model_path_dialog(bool folder) {
         DWORD opts = 0;
         dlg->GetOptions(&opts);
         dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
-        dlg->SetTitle(folder ? L"ramyainfer: choose a folder with models" : L"ramyainfer: choose a model file");
+        dlg->SetTitle(folder ? L"raminfer: choose a folder with models" : L"raminfer: choose a model file");
         if (!folder) {
             const COMDLG_FILTERSPEC spec[] = {{L"Models (*.gguf, *.packed)", L"*.gguf;*.packed"}, {L"All files", L"*.*"}};
             dlg->SetFileTypes(2, spec);
         }
         // The program runs behind the browser: an invisible always-on-top owner keeps the picker in front.
-        HWND owner = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"ramyainfer", WS_POPUP | WS_VISIBLE,
+        HWND owner = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"raminfer", WS_POPUP | WS_VISIBLE,
                                      0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (owner) SetForegroundWindow(owner);
         if (SUCCEEDED(dlg->Show(owner))) {
@@ -447,13 +447,13 @@ bool reveal_in_file_manager(const std::string& path) {
 int cmd_models(int argc, char** argv) {
     const std::string sub = argc >= 3 ? argv[2] : "";
     if ((sub == "add" || sub == "remove") && argc < 4) {
-        std::fprintf(stderr, "Use: ramyainfer models %s <model file or folder>\n", sub.c_str());
+        std::fprintf(stderr, "Use: raminfer models %s <model file or folder>\n", sub.c_str());
         return 1;
     }
     if (sub == "add") {
         const std::string err = model_library_add(argv[3]);
         if (!err.empty()) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
-        std::printf("Added. It now shows up in `ramyainfer chat`, the web page and the server's model list.\n");
+        std::printf("Added. It now shows up in `raminfer chat`, the web page and the server's model list.\n");
         return 0;
     }
     if (sub == "remove") {
@@ -462,12 +462,12 @@ int cmd_models(int argc, char** argv) {
         return 0;
     }
     if (!sub.empty() && sub != "list") {
-        std::fprintf(stderr, "Use: ramyainfer models [list | add <file or folder> | remove <file or folder>]\n");
+        std::fprintf(stderr, "Use: raminfer models [list | add <file or folder> | remove <file or folder>]\n");
         return 1;
     }
     const auto models = find_local_models();
-    if (models.empty()) std::printf("No models found. Download one with `ramyainfer pull`, or add one with "
-                                    "`ramyainfer models add <file or folder>`.\n");
+    if (models.empty()) std::printf("No models found. Download one with `raminfer pull`, or add one with "
+                                    "`raminfer models add <file or folder>`.\n");
     for (const auto& m : models)
         std::printf("  %-55s %6.1f GB  %-6s %s\n", m.name.c_str(), m.size_gb, m.source.c_str(),
                     path_utf8(u8path(m.path).parent_path()).c_str());
@@ -476,7 +476,7 @@ int cmd_models(int argc, char** argv) {
         std::printf("\nFolders you added (searched for models):\n");
         for (const auto& f : lib.folders) std::printf("  %s\n", f.c_str());
     }
-    std::printf("\nRun any of them:  ramyainfer chat -m \"<path>\"    Add more:  ramyainfer models add <file or folder>\n");
+    std::printf("\nRun any of them:  raminfer chat -m \"<path>\"    Add more:  raminfer models add <file or folder>\n");
     return 0;
 }
 
@@ -487,8 +487,8 @@ std::string choose_model_interactively(bool explain_if_none) {
         std::fprintf(stderr,
             "\nNo model found yet. A model is the \"brain\" file; you download it once.\n"
             "Get a small one (about 0.8 GB) by typing:\n\n"
-            "    ramyainfer pull qwen3.5-0.8b\n\n"
-            "or see all choices with:  ramyainfer pull\n\n");
+            "    raminfer pull qwen3.5-0.8b\n\n"
+            "or see all choices with:  raminfer pull\n\n");
         return {};
     }
     if (models.size() == 1) return models[0].path;
@@ -525,7 +525,7 @@ void print_catalog() {
                     fits ? "" : "  (too big for this computer)");
     }
     std::printf("\nThis computer has %.0f GB of memory.\n", ram);
-    std::printf("Download one with:   ramyainfer pull <NAME>      for example:  ramyainfer pull qwen3.5-4b\n");
+    std::printf("Download one with:   raminfer pull <NAME>      for example:  raminfer pull qwen3.5-4b\n");
 }
 
 bool have_command(const char* name) {
@@ -613,7 +613,7 @@ int pull_from_hf(const std::string& spec, bool vision) {
     if (repo.starts_with("hf.co/")) repo = repo.substr(6);
     while (!repo.empty() && repo.back() == '/') repo.pop_back();
     if (std::count(repo.begin(), repo.end(), '/') != 1 || !safe_hf_part(repo, true) || (!quant.empty() && !safe_hf_part(quant, false))) {
-        std::fprintf(stderr, "Use: ramyainfer pull <owner>/<repo>[:QUANT], for example: ramyainfer pull unsloth/Qwen3.5-4B-GGUF:Q8_0\n");
+        std::fprintf(stderr, "Use: raminfer pull <owner>/<repo>[:QUANT], for example: raminfer pull unsloth/Qwen3.5-4B-GGUF:Q8_0\n");
         return 1;
     }
     std::error_code ec;
@@ -625,13 +625,13 @@ int pull_from_hf(const std::string& spec, bool vision) {
         if (code == 0) std::fprintf(stderr, "Could not reach Hugging Face (is curl installed and the internet on?).\n");
         else if (hf_token().empty())
             std::fprintf(stderr, "Could not find %s on Hugging Face. Check the name; if it is private, sign in first with "
-                                 "`ramyainfer login`.\n", repo.c_str());
+                                 "`raminfer login`.\n", repo.c_str());
         else std::fprintf(stderr, "Could not find %s on Hugging Face, or your token cannot see it.\n", repo.c_str());
         return 1;
     }
     if (const auto g = parse_json(body); g && g->get("gated") && !(g->get("gated")->as_bool() && !*g->get("gated")->as_bool()))
         std::printf("%s is gated. If the download fails, %s and accept its terms at https://huggingface.co/%s\n", repo.c_str(),
-                    hf_token().empty() ? "sign in with `ramyainfer login`" : "make sure your account", repo.c_str());
+                    hf_token().empty() ? "sign in with `raminfer login`" : "make sure your account", repo.c_str());
     auto js = parse_json(body);
     const JsonValue* sib = js ? js->get("siblings") : nullptr;
     if (!sib || !sib->as_array()) { std::fprintf(stderr, "Unexpected answer from Hugging Face for %s.\n", repo.c_str()); return 1; }
@@ -650,7 +650,7 @@ int pull_from_hf(const std::string& spec, bool vision) {
     auto list = [&] {
         std::fprintf(stderr, "Files in %s:\n", repo.c_str());
         for (const F& f : models) std::fprintf(stderr, "  %-60s %6.2f GB\n", f.name.c_str(), f.size / 1e9);
-        std::fprintf(stderr, "Pick one with  ramyainfer pull %s:<QUANT>   for example  :Q4_K_M\n", repo.c_str());
+        std::fprintf(stderr, "Pick one with  raminfer pull %s:<QUANT>   for example  :Q4_K_M\n", repo.c_str());
     };
     std::vector<F> pick;
     const std::vector<std::string> wanted = quant.empty() ? std::vector<std::string>{"Q4_K_M", "Q8_0"} : std::vector<std::string>{quant};
@@ -714,7 +714,7 @@ int pull_from_hf(const std::string& spec, bool vision) {
     }
     if (g_pull_mtp && split_prefix.empty() && mtp_head_eligible(model_base_name(fs::path(file).stem().string())))
         fetch_mtp_head(model_base_name(fs::path(file).stem().string()));
-    std::printf("\nDone: models/%s\nStart chatting with:   ramyainfer chat -m models/%s\n", file.c_str(), file.c_str());
+    std::printf("\nDone: models/%s\nStart chatting with:   raminfer chat -m models/%s\n", file.c_str(), file.c_str());
     return 0;
 }
 
@@ -979,7 +979,7 @@ bool fetch_mtp_head(const std::string& base) {
 
 int cmd_pull_mtp(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "Use: ramyainfer pull-mtp <model file or name>, e.g. ramyainfer pull-mtp models\\Qwen3.5-4B-Q4_K_M.packed\n");
+        std::fprintf(stderr, "Use: raminfer pull-mtp <model file or name>, e.g. raminfer pull-mtp models\\Qwen3.5-4B-Q4_K_M.packed\n");
         return 1;
     }
     const std::string base = model_base_name(fs::path(argv[2]).stem().string());
@@ -995,7 +995,7 @@ int cmd_pull_mtp(int argc, char** argv) {
 // model, where `chat`, `web` and `serve` find it on their own.
 int cmd_pull_dflash(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "Use: ramyainfer pull-dflash <model file or name>, e.g. ramyainfer pull-dflash models\\Qwen3.5-9B-Q4_K_M.packed\n");
+        std::fprintf(stderr, "Use: raminfer pull-dflash <model file or name>, e.g. raminfer pull-dflash models\\Qwen3.5-9B-Q4_K_M.packed\n");
         return 1;
     }
     std::error_code ec;
@@ -1037,8 +1037,8 @@ int cmd_pull(int argc, char** argv) {
     }
     if (what.empty()) {
         print_catalog();
-        std::printf("Any other model on Hugging Face: ramyainfer pull <owner>/<repo>[:QUANT]\n"
-                    "  for example: ramyainfer pull unsloth/Qwen3.5-4B-GGUF:Q8_0\n");
+        std::printf("Any other model on Hugging Face: raminfer pull <owner>/<repo>[:QUANT]\n"
+                    "  for example: raminfer pull unsloth/Qwen3.5-4B-GGUF:Q8_0\n");
         return 0;
     }
     if (what.find('/') != std::string::npos) return pull_from_hf(what, vision);
@@ -1067,8 +1067,8 @@ int cmd_pull(int argc, char** argv) {
     }
     if (g_pull_mtp && mtp_head_eligible(model_base_name(fs::path(m->file).stem().string())))
         fetch_mtp_head(model_base_name(fs::path(m->file).stem().string()));
-    std::printf("\nDone: %s\nStart chatting with:   ramyainfer chat\n"
-                "or in your web browser: ramyainfer web\n", path_utf8(final_path).c_str());
+    std::printf("\nDone: %s\nStart chatting with:   raminfer chat\n"
+                "or in your web browser: raminfer web\n", path_utf8(final_path).c_str());
     return 0;
 }
 

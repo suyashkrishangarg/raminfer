@@ -1,4 +1,4 @@
-# ramyainference (`winfer`) — Build & Verification Log
+# raminfer (`winfer`) — Build & Verification Log
 
 > Ground truth only: every benchmark number, parity test, and slice gate recorded here is measured directly on this machine.
 
@@ -23,12 +23,12 @@
 - **Machine probe complete:** Confirmed Win11 Build `26300` (full `IoRing` read+write+flush support), `i5-13420H` hybrid P/E topology, dual-channel DDR5-4800, MSVC 19.44 + WinSDK 10.0.26100, and `llama.cpp` b12669.
 
 ### 2026-11-30 — Slice 1 Complete & Verified (`test_slice1.exe`)
-- **Build:** MSVC 19.44.35229 x64 Release + Ninja + CMake 3.31.6 (`winfer_core.lib`, `ramyainfer.exe`, `test_slice1.exe`) built with **0 warnings, 0 errors**.
+- **Build:** MSVC 19.44.35229 x64 Release + Ninja + CMake 3.31.6 (`winfer_core.lib`, `raminfer.exe`, `test_slice1.exe`) built with **0 warnings, 0 errors**.
 - **Downloaded test dependencies & model:** `xbyak v7.46`, `xxHash v0.8.4`, and `models/Qwen3-0.6B-Q8_0.gguf` (`639,446,688` bytes, `sha256=9465e63a22add535...`).
 - **Measured on-hardware results:**
-  - `ramyainfer.exe probe`: `i5-13420H` (`4` P-cores, `4` E-cores, `12` logical), `AVX-VNNI`, `WAITPKG`, `H_ram=1.57 GiB`, `B_ram=4.50 GiB`, `IoRing v400` (`read+write+flush`).
-  - `ramyainfer.exe bench-io`: `128 KiB QD=4: 1.33 GB/s`, `1 MiB QD=1: 3.42 GB/s`, `4 MiB QD=2: 4.72 GB/s` (unbuffered `IoRing`).
-  - `ramyainfer.exe inspect` on `Ternary-Bonsai-2.5-27B-PQ2_0-mtp.gguf`: `arch=qwen35`, `866` tensors, `7,492,338,944` bytes, `prism.hadamard.block_size=1024`.
+  - `raminfer.exe probe`: `i5-13420H` (`4` P-cores, `4` E-cores, `12` logical), `AVX-VNNI`, `WAITPKG`, `H_ram=1.57 GiB`, `B_ram=4.50 GiB`, `IoRing v400` (`read+write+flush`).
+  - `raminfer.exe bench-io`: `128 KiB QD=4: 1.33 GB/s`, `1 MiB QD=1: 3.42 GB/s`, `4 MiB QD=2: 4.72 GB/s` (unbuffered `IoRing`).
+  - `raminfer.exe inspect` on `Ternary-Bonsai-2.5-27B-PQ2_0-mtp.gguf`: `arch=qwen35`, `866` tensors, `7,492,338,944` bytes, `prism.hadamard.block_size=1024`.
   - **Gate 1 (`jit_x86`):** Xbyak W^X `VirtualAlloc RW -> VirtualProtect RX` AVX2+FMA JIT dot-product verified across 10 lengths (`0..1025`).
   - **Gate 2 (`thread_pool`):** P-core `CPU Sets` pinning + `WaitOnAddress` barrier verified; **500 ms idle CPU = `0.000 ms` (`0.000%`)**.
   - **Gate 3 (`win32_io`):** Unbuffered `IoRing` P0–P3 read/write/flush byte-exact verified.
@@ -41,7 +41,7 @@
 
 ## 2026-11-30 — Slice 2 Complete & Verified (`Qwen3-0.6B-Q8_0`)
 
-- **Built & Verified Targets:** `winfer_core.lib`, `ramyainfer.exe`, `test_slice1.exe`, `test_slice2_kernels.exe`, `test_slice2.exe` (MSVC C++20, zero errors).
+- **Built & Verified Targets:** `winfer_core.lib`, `raminfer.exe`, `test_slice1.exe`, `test_slice2_kernels.exe`, `test_slice2.exe` (MSVC C++20, zero errors).
 - **Engineering Milestones Delivered:**
   - **Pure C++20 BPE Tokenizer:** GPT-2 byte-level BPE + Qwen2 regex pretokenizer parsing directly from GGUF or `.packed` `hdr_copy_off` with roundtrip decode.
   - **Custom Xbyak VEX AVX2 + AVX-VNNI JIT Kernels (`src/jit_x86/jit_kernels.cpp`):**
@@ -59,22 +59,22 @@
     - **Gate 3 (Lossless Speculation):** `SuffixDecoding` `speculate=ON === OFF` bit-exact across 97 tokens on C++ struct edit prompt, speeding up decode from `61.3 t/s` (`OFF`) to **`85.1 t/s` (`ON`, `43/68` accepted, `1.39x` after post-edit warm run; `95.6–99.5 t/s` cool CLI/cold run)**.
     - **Gate 4 (Longer Context):** `1024`-token prefill + `pos=1024` decode verified cleanly.
 - **Verified Back-to-Back Benchmarks vs `llama.cpp` (`b12669` / `30ec35ae2`, `-ngl 0 -t 4`):**
-  - **Model Load (`Qwen3-0.6B-Q8_0`):** `ramyainfer` **`404.4 – 456.3 ms`** (`io ~133–142 ms`, parallel token embedding repack `~59–68 ms` via `IoRing`) vs `llama-completion` (`3482.19 ms` default context; `~1930 ms` earlier run).
-  - **`pp512` Prefill (clean back-to-back):** `ramyainfer` **`503.46 ± 3.88 t/s`** (`1016.97 ms`, `-t 0`) vs `llama-bench` `403.30 ± 8.97 t/s` (**+24.8% faster**; earlier run hit `520.85 ± 5.20 t/s` vs `427.47 ± 5.03 t/s`).
-  - **`pp2048` Prefill (back-to-back):** `ramyainfer` **`313.01 ± 15.06 t/s`** (`6542.91 ms`) vs `llama-bench` `298.84 ± 14.84 t/s` (**+4.7% faster**, both constrained by sustained laptop 45W PL1 thermal throttling).
-  - **`tg128` Decode (isolated `p1/n128` steady 5 runs vs `llama-bench p0/n128`):** `ramyainfer -t 0` **`66.59 ± 0.44 t/s`** (`15.02 ms/tok`, `[66.2, 66.8, 66.0, 66.8, 67.0]`) vs `llama-bench -t 4` `59.32 ± 0.67 t/s` (**+12.3% faster**); clean after-`pp512` run hit **`72.47 ± 4.90 t/s`** (peak `76.3 t/s`) vs `llama-bench` `63.21 ± 2.09 t/s`, and `62.54 ± 6.55` vs `57.93 ± 2.14` warm.
+  - **Model Load (`Qwen3-0.6B-Q8_0`):** `raminfer` **`404.4 – 456.3 ms`** (`io ~133–142 ms`, parallel token embedding repack `~59–68 ms` via `IoRing`) vs `llama-completion` (`3482.19 ms` default context; `~1930 ms` earlier run).
+  - **`pp512` Prefill (clean back-to-back):** `raminfer` **`503.46 ± 3.88 t/s`** (`1016.97 ms`, `-t 0`) vs `llama-bench` `403.30 ± 8.97 t/s` (**+24.8% faster**; earlier run hit `520.85 ± 5.20 t/s` vs `427.47 ± 5.03 t/s`).
+  - **`pp2048` Prefill (back-to-back):** `raminfer` **`313.01 ± 15.06 t/s`** (`6542.91 ms`) vs `llama-bench` `298.84 ± 14.84 t/s` (**+4.7% faster**, both constrained by sustained laptop 45W PL1 thermal throttling).
+  - **`tg128` Decode (isolated `p1/n128` steady 5 runs vs `llama-bench p0/n128`):** `raminfer -t 0` **`66.59 ± 0.44 t/s`** (`15.02 ms/tok`, `[66.2, 66.8, 66.0, 66.8, 67.0]`) vs `llama-bench -t 4` `59.32 ± 0.67 t/s` (**+12.3% faster**); clean after-`pp512` run hit **`72.47 ± 4.90 t/s`** (peak `76.3 t/s`) vs `llama-bench` `63.21 ± 2.09 t/s`, and `62.54 ± 6.55` vs `57.93 ± 2.14` warm.
   - **Speculative Decoding Head-to-Head (`TelemetryPacket` C++ struct edit prompt, identical output, `--reasoning off` on `llama-cli`):**
-    - `ramyainfer` `spec=OFF`: `60.81 t/s` (`pp89 = 507.04 t/s`)
-    - `ramyainfer` **`spec=ON` (`SuffixDecoding`)**: **`99.51 t/s`** (`43/68` accepted, **1.64× faster**, `test_slice2` `85.1 t/s` = `1.39×` warm)
+    - `raminfer` `spec=OFF`: `60.81 t/s` (`pp89 = 507.04 t/s`)
+    - `raminfer` **`spec=ON` (`SuffixDecoding`)**: **`99.51 t/s`** (`43/68` accepted, **1.64× faster**, `test_slice2` `85.1 t/s` = `1.39×` warm)
     - `llama-cli b12669` `--spec-type none`: `60.4 t/s` | `ngram-simple` (`n=12,m=48`): `61.0 t/s` | `ngram-simple` (`n=2,m=8`): `45.4 t/s` | `ngram-map-k` (`n=2,m=8`): `44.7 t/s`.
 - **Decode Silicon Ceiling Tuning (`2026-12-01`):**
   - Probed `bench-hw`: `4` P-cores alone cap out at `52.08 GB/s` raw read (`52.33 GB/s` GEMV), whereas recruiting `4` standby E-cores via dynamic stealing reaches **`56.90 GB/s`** raw read, **`58.17 GB/s`** `256 MB` GEMV, and **`56.22 GB/s`** across `28 × 8.9 MB` DRAM bursts.
   - Implemented asymmetric `P/E` dynamic chunking with E-core tail cutoff (`parallel_for_dynamic(..., e_chunk_size, e_cutoff)`) for `total_groups >= 256` (`qkv`, `ffn_gate+up`, `lm_head` hitting `3.16 ms` = `52.3 GB/s`, `2.93 ms` = `56.4 GB/s` cold), fused residual `add + rmsnorm + Q8`, zero-alloc `attn_decode_gqa2_fast` writing directly to `Q8ActBatch`, and AVX2 branchless `sample_argmax_f32`.
   - Re-verified **all 3 suites (`test_slice1` 6/6 with `0.000%` idle CPU, `test_slice2_kernels` 5/5, `test_slice2` 4/4 with `0.000e+00` logit parity & 60/60 exact text match)** passing cleanly (`exit 0`).
 - **Cross-Machine CPU Portability & Non-VNNI Verification (`2026-12-01`):**
-  - Unified [jit_kernels.cpp](file:///C:/Users/suyash/Downloads/ramyainference/src/jit_x86/jit_kernels.cpp) into `GenGemvPanel8Gen(use_vnni, multi)` (`prefetcht0+1088` across all paths) and `GenGemmTile4x3Gen(use_vnni)`, bringing full multi-panel decode + 4×3 register-tiled prefill to non-VNNI **`AVX2+FMA+F16C`** CPUs (Ryzen 1000–5000 / Intel 8th–11th Gen).
+  - Unified [jit_kernels.cpp](file:///C:/Users/suyash/Downloads/raminfer/src/jit_x86/jit_kernels.cpp) into `GenGemvPanel8Gen(use_vnni, multi)` (`prefetcht0+1088` across all paths) and `GenGemmTile4x3Gen(use_vnni)`, bringing full multi-panel decode + 4×3 register-tiled prefill to non-VNNI **`AVX2+FMA+F16C`** CPUs (Ryzen 1000–5000 / Intel 8th–11th Gen).
   - Replaced per-layer `std::vector` churn in generic `GQA != 2` decode attention with zero-alloc `thread_local` scratch (`gqa=4` + direct-Q8 verified in `test_slice2_kernels.exe`).
-  - Added `--isa <auto|avx_vnni|avx2>` CLI override ([main.cpp](file:///C:/Users/suyash/Downloads/ramyainference/src/app/main.cpp)) and re-verified **all 3 suites (`test_slice1` 6/6, `test_slice2_kernels` 5/5 testing BOTH `AVX-VNNI` and forced `AVX2` bit-exact `memcmp==0`, `test_slice2` 4/4 hitting `OFF=71.2 t/s -> ON=106.4 t/s` lossless `SuffixDecoding`)**.
+  - Added `--isa <auto|avx_vnni|avx2>` CLI override ([main.cpp](file:///C:/Users/suyash/Downloads/raminfer/src/app/main.cpp)) and re-verified **all 3 suites (`test_slice1` 6/6, `test_slice2_kernels` 5/5 testing BOTH `AVX-VNNI` and forced `AVX2` bit-exact `memcmp==0`, `test_slice2` 4/4 hitting `OFF=71.2 t/s -> ON=106.4 t/s` lossless `SuffixDecoding`)**.
   - Benchmarked forced non-VNNI **`--isa avx2`** (`Qwen3-0.6B-Q8_0`): `pp512 = 394.90 ± 6.70 t/s`, **`tg128 = 64.26 ± 6.39 t/s` (`[69.0, 66.8, 57.0]`)** vs `llama-bench b12669` (`-t 4` alderlake VNNI) `426.20 ± 1.68` / `61.19 ± 0.26 t/s`, plus CLI `run --isa avx2` 60-token exact text parity.
 - **Slice 3 Baseline Probe (`Ternary-Bonsai-2.5-27B-PQ2_0-mtp.gguf`, `2026-12-01`):**
   - Inspected cached model (`7,492,338,944` bytes): `arch=qwen35`, `65` blocks (`64` main layers: 48 DeltaNet + 16 GQA + `1` MTP block `blk.64`), `248,320` vocab, `402` `PQ2_0` (type `142`), `8` `Q4_0` (type `2`, MTP), `456` `F32` tensors, `prism.hadamard.block_size=1024` (`401` folded weights, `1` inverse `token_embd`, `sign_values=28672`, `gdn_v_grouped=True`).
@@ -97,7 +97,7 @@
 - **Fix:** `pq2_rowlane_panel` — each ymm lane = one output row; 8-row panels unpacked once per 8 K-blocks into an 8 KiB L1 `[s][b][row][4]` u8 tile; 6-token register tiles of `vpdpbusd` (AVX2: `vpmaddubsw`+`vpmaddwd`) with broadcast activations; all float ops vertical in `gemv_pq2_0_rowpanel8_ref` order → **bit-identical to the M=1 GEMV** (`memcmp==0`, M=1..64, VNNI & AVX2, threads 1/4). Used for matmul, multi-target and FFN SwiGLU when M ≥ 4.
 - **Bonsai 27B, back-to-back vs PrismML fork (`llama-bench` b12232 `f70247610`, CPU, `-t 4`):**
 
-| Test | ramyainfer before | **ramyainfer now** | PrismML llama.cpp | Delta |
+| Test | raminfer before | **raminfer now** | PrismML llama.cpp | Delta |
 |---|---|---|---|---|
 | `pp64` | 8.42 ± 0.11 t/s | **19.32 ± 0.35 t/s** | 10.45 ± 0.38 t/s | **+85%** |
 | `tg32` | 5.08 ± 0.06 t/s | **6.33 ± 0.04 t/s** (54/64 pinned) | 3.82 ± 0.12 t/s | **+66%** |
@@ -140,7 +140,7 @@
 - Not bit-identical to llama.cpp by design (its AVX2 Q4_K dot keeps 8 fp32 lane partials across superblocks); Qwen3.5-0.8B-Q4_K_M greedy output matches llama.cpp for ~25 tokens, then a near-synonym choice differs; output is fluent.
 - **Back-to-back vs llama.cpp b12669 (`-t 4 -dev none`):**
 
-| Model | Test | ramyainfer | llama.cpp |
+| Model | Test | raminfer | llama.cpp |
 |---|---|---|---|
 | Qwen3.5-0.8B Q4_K_M | pp512 | 363.14 ± 4.17 | 358.82 ± 10.19 |
 | Qwen3.5-0.8B Q4_K_M | tg128 | **65.07 ± 0.64** | 58.91 ± 1.43 |
@@ -155,7 +155,7 @@
 - Xbyak `GenKqTile(Q4_K|Q5_K|Q6_K, vnni, NT=1..6)` replaces the intrinsics kernel: weight tiles built in registers from nibble/high-bit planes, `vpdpbusd` with broadcast interleaved Q8_K activations (`kqs_rl` + precomputed `bsum32`, `-32·bsum16`), per-sub-block `vpmulld` scaling, split accumulator chains at small NT. Bit-exact vs the scalar reference on real Q4_K/Q5_K/Q6_K tensors for M = 1,2,3,5,6,7,13 × VNNI/AVX2/scalar × threads 1/4.
 - **Back-to-back vs llama.cpp b12669 (`llama-bench -t 4 -dev none`):**
 
-| Model | Test | ramyainfer | llama.cpp | Delta |
+| Model | Test | raminfer | llama.cpp | Delta |
 |---|---|---|---|---|
 | Qwen3.5-0.8B Q4_K_M | pp512 | **514.87 ± 2.45** | 350.06 ± 2.72 | **+47%** |
 | Qwen3.5-0.8B Q4_K_M | tg128 | **67.47 ± 6.00** | 57.45 ± 0.55 | **+17%** |
@@ -178,7 +178,7 @@
 
 ### 2026-12-01 — Slice 6 start: OpenAI-compatible HTTP server
 
-- `ramyainfer serve`: Winsock HTTP/1.1, `GET /health`, `GET /v1/models`, `POST /v1/completions`, `POST /v1/chat/completions` (ChatML, `enable_thinking`), sampling fields, `stop` strings (with stream hold-back), SSE streaming, cooperative stop on client disconnect (`Qwen35Model::request_stop`). Serves qwen3 / qwen35 / qwen3moe on the general engine.
+- `raminfer serve`: Winsock HTTP/1.1, `GET /health`, `GET /v1/models`, `POST /v1/completions`, `POST /v1/chat/completions` (ChatML, `enable_thinking`), sampling fields, `stop` strings (with stream hold-back), SSE streaming, cooperative stop on client disconnect (`Qwen35Model::request_stop`). Serves qwen3 / qwen35 / qwen3moe on the general engine.
 - Verified live with curl on Qwen3.5-0.8B-Q4_K_M (`--speculate`): chat, text completion stopping before `" 9"` (`finish_reason: stop`), streamed chunks + `[DONE]`, 400 on malformed requests. All suites green.
 - **Slice 4 (GPU) deferred:** this machine has only an Intel UHD iGPU sharing the same DDR5 (no extra decode bandwidth, modest prefill gain) and no discrete GPU to validate a Vulkan/CUDA backend against; Slices 5–6 are measurable here.
 
@@ -212,7 +212,7 @@
   - Quality parity vs `llama-completion.exe`: `24/24` tokens byte-identical on `"The capital of France is"`; exact fibonacci sequence (`21 34 55 89 144 233 377 610`).
   - Benchmarks vs `llama-bench`: `pp64: 16.94 ± 0.77 t/s` (`16.93` on `-r 1`) vs `10.84 ± 0.02 t/s` (**+56%–75%**); `tg32: 6.01 ± 0.58 t/s (6.4 peak)` vs `6.29`; `tg128: 5.77 t/s` vs `6.26`.
 - **`Qwen3.6-35B-A3B-UD-Q4_K_M` (`qwen35moe`):**
-  - 40 layers (`E=2048, H=16, Hkv=2, D=256, Hk=16, Hv=32, NE=256, K=8, F=512`), mixed `{F32, Q8_0, Q4_K, Q5_K, Q6_K}`, sidecar packed (`22,625,521,664` B). `AVX-VNNI == AVX2` bit-exact fluent output (`llama-completion` looped on France prompt while `ramyainfer` produced `" Paris, a city renowned for its iconic landmarks..."`).
+  - 40 layers (`E=2048, H=16, Hkv=2, D=256, Hk=16, Hv=32, NE=256, K=8, F=512`), mixed `{F32, Q8_0, Q4_K, Q5_K, Q6_K}`, sidecar packed (`22,625,521,664` B). `AVX-VNNI == AVX2` bit-exact fluent output (`llama-completion` looped on France prompt while `raminfer` produced `" Paris, a city renowned for its iconic landmarks..."`).
   - Back-to-back vs `llama-bench b12669` (`-dev none -t 4`):
     - `pp64 (-r 2)`: **`70.95 ± 7.33 t/s`** (`902 ms`, `100%` cache hit) vs `1.94 ± 0.43 t/s` (**36.6× faster**); `pp64 (-r 1)`: **`46.18`** vs `9.62 t/s` (**4.8×**).
     - `tg32 (-r 2)`: **`6.52 ± 1.62 t/s`** (`runs: 5.4, 7.7`, `3620` slots, `94.9%` hit) vs `4.28 ± 3.38 t/s` (**1.52×–1.80×**).
@@ -223,7 +223,7 @@
 ### 2026-12-01 — Slice 4 Complete: Zero-SDK Vulkan GPU Compute (`src/gpu_vk/`)
 
 - **Zero-SDK Runtime (`vk_defs.hpp`, `spirv_emit.hpp`, `vk_backend.{hpp,cpp}`):** Dynamically loads `vulkan-1.dll` (`LoadLibraryW`, zero Vulkan SDK build dependency), compiles in-memory SPIR-V 1.0 compute pipelines (`build_spv_matmul_f32` and `build_spv_matmul_q8_0_panel8` matching SoA XOR-0x80 `P_ROWPANEL8`), supports persistent device/UMA buffers, bounded weight caching, and automatic `>64 MiB` `N`-panel chunk splitting.
-- **CLI & Model Integration (`--gpu auto|vk|off`):** Wired into `ramyainfer` (`probe`, `run`, `bench`) and dense `Q8_0` prefill dispatch across `Qwen3Model`, `Qwen35Model`, and `Inkling2Model`. `--gpu off` skips `vulkan-1.dll` completely; `--gpu auto` calibrates lazily at `pp >= 32` (`vk` vs CPU AVX-VNNI/AVX2) so discrete GPUs offload automatically while fast UMA CPUs keep native CPU speed (`Intel(R) UHD Graphics: uma=1, vk=16.78ms cpu=1.19ms -> cpu faster`, preserving `pp128 = 524.92 t/s`).
+- **CLI & Model Integration (`--gpu auto|vk|off`):** Wired into `raminfer` (`probe`, `run`, `bench`) and dense `Q8_0` prefill dispatch across `Qwen3Model`, `Qwen35Model`, and `Inkling2Model`. `--gpu off` skips `vulkan-1.dll` completely; `--gpu auto` calibrates lazily at `pp >= 32` (`vk` vs CPU AVX-VNNI/AVX2) so discrete GPUs offload automatically while fast UMA CPUs keep native CPU speed (`Intel(R) UHD Graphics: uma=1, vk=16.78ms cpu=1.19ms -> cpu faster`, preserving `pp128 = 524.92 t/s`).
 - **`test_slice4.exe` PASS on `Intel(R) UHD Graphics` (`vendor=0x8086, dev=0xa7a8, api=1.4.323, uma=1, vram=8022 MiB`):**
   - `matmul_f32`: `max_err = 4.77e-07..5.72e-05`; `matmul_q8_0_panel8` (incl. odd tail rows & cached weight reuse): `max_err = 5.96e-07..9.54e-06`; chunked `68.0 MiB` (`2 × 4099 × 16384`): `max_err = 2.86e-05`.
   - Microbench `M=64, N=2048, K=2048`: Vulkan `21.69 ms (24.8 GFLOP/s)` vs CPU AVX-VNNI `1.76 ms (304.2 GFLOP/s)`.
@@ -297,7 +297,7 @@ Inkling decode attention profile (per virtual layer, 48 per token): projections 
 
 - **Bug fixed:** in `attn_prefill_avx2`'s 8-head fast path (then only GQA 2, i.e. Qwen3-0.6B), a query row with no visible keys in a later 256-key chunk got `alpha = beta = 0`, zeroing its accumulated output. It triggers when a query block straddles a chunk boundary, i.e. when the prefill starts at a position that is not a multiple of 4 (continued multi-turn context). Measured error before the fix: max |diff| 0.065 (GQA 2, pos0 = 1, 300 tokens). New test in `test_slice2_kernels` [4]: prefill vs the scalar decode reference over GQA 2/4/8, head dims 128/256, pos0 in {0, 1, 3, 250}, 9 and 300 tokens; max diff now 1.2e-7.
 - **Speed:** the 8-head fast path now covers any block of 8 query heads (GQA 2 → 4 tokens, GQA 4 → 2 tokens, GQA 8 → 1 token), so Qwen3.5/3.6, Qwen3-8B and Qwen3-30B-A3B no longer fall back to the per-dot scalar path. Qwen3.5-0.8B `pp512 @ d4096`: attention 1214 → ~470 ms per run.
-- **`ramyainfer bench -d N`** (llama-bench semantics): N context tokens are prefilled untimed before every timed pp/tg run.
+- **`raminfer bench -d N`** (llama-bench semantics): N context tokens are prefilled untimed before every timed pp/tg run.
 
 Back-to-back vs `llama-bench b12669 -t 4 -dev none`, same `-d`:
 
@@ -315,7 +315,7 @@ Strata (github.com/Niko1221/Strata, MIT, C++) has a CPU-only backend in its Inkl
 | Engine | Prefill | Decode |
 |---|---|---|
 | Strata `--bench --cpu` | 1.5–1.6 t/s | 0.8–1.3 t/s (0.3 on a 32-token run) |
-| ramyainfer | 30.98 t/s | 5.88 t/s |
+| raminfer | 30.98 t/s | 5.88 t/s |
 
 Strata's peak working set was only 1.93 GB (4.77 GB private): its experts are memory-mapped and re-faulted from the SSD every token. Its docs ask for 16–32 GB of RAM for Inkling on CPU, so this 16 GB laptop with a 16.6 GB model is outside what its CPU path is built for. Its intended setup is a discrete GPU holding the trunk and an expert cache in VRAM with all experts in RAM, and no GPU was available here to test that.
 
@@ -339,7 +339,7 @@ Finding: Qwen3.5-0.8B's greedy text is not stable across platforms even for llam
 - `src/gpu_cuda/kernels/matmul.cu` → `kernels_ptx.inc` via `scripts/gen_cuda_ptx.py` (NVRTC + ptxas from pip wheels): `q8p8_gemm` (64x64 tiles over the P_ROWPANEL8 Q8_0 layout, dequantize-on-load), `q8p8_gemv` (warp per row, up to 8 activation rows), `f32_gemm`. compute_75 PTX; ptxas OK for sm_75/80/86/89/90/120 (32–79 registers, 17 KB smem).
 - `src/gpu_cuda/cuda_backend.*`: best-device pick, PTX JIT, VRAM-budgeted LRU weight cache, pinned staging. Wired in behind the existing GPU front-end: `GpuMode::Cuda` (`--gpu cuda`); `auto` tries CUDA first, then Vulkan. `probe` reports CUDA and Vulkan separately.
 - `tests/test_cuda.cpp`: all kernels vs a CPU reference (partial panels, odd M, M = 1..8 GEMV, K % 32 != 0 for F32) + GB/s vs theoretical peak; skips without an NVIDIA GPU.
-- `notebooks/colab_ramyainference.ipynb`: build, `test_cuda`, Linux correctness gates, CPU vs CUDA benchmarks, optional llama.cpp CUDA comparison.
+- `notebooks/colab_raminfer.ipynb`: build, `test_cuda`, Linux correctness gates, CPU vs CUDA benchmarks, optional llama.cpp CUDA comparison.
 
 Not yet verified: kernel correctness and speed on a real NVIDIA GPU (none on the dev machine). Both builds skip CUDA cleanly; all 7 suites still pass on Windows and Linux.
 
@@ -417,7 +417,7 @@ Whole-model GPU decode for dense Qwen3 (`src/gpu_cuda/cuda_decoder.*`, `kernels/
 
 Our second run followed llama.cpp, which had taken over the page cache. Our earlier prefill numbers (pp64 ~35 t/s) were measured with the broken 6-token tile, but the fixed kernel is as fast.
 
-Also new: `ramyainfer tokenize -m <model> -p "text"`, which prints token ids like llama-tokenize. Our Inkling tokenization matches llama-tokenize exactly on the prompts above.
+Also new: `raminfer tokenize -m <model> -p "text"`, which prints token ids like llama-tokenize. Our Inkling tokenization matches llama-tokenize exactly on the prompts above.
 
 
 ### 2026-12-02 — RTX 4050 Laptop continuation: make NVFP4 parity failures actionable
@@ -441,18 +441,18 @@ Correctness blocker fixed: generic quantized dispatch had no F16 case and silent
 
 Validation: 120 primitive cases (K=1/13/64/257, rows=1/7/8/13/24, M=1/3/8, threads=1/4) are bit-exact against an independent sequential-FMA reference. Added optional `RI_QWEN3_F16_MODEL=<sidecar> test_slice3 --f16-model-only`; the actual 8B regression passed in bounded STREAM_IORING mode. All eight standard suites were rerun and exited 0. Missing Qwen3.5/Inkling checks remain explicit skips, and `test_slice3 --real` remains unrun. The optional 8B check ran separately; it is a regression smoke, not a general quality evaluation. Linux was not rebuilt.
 
-Memory finding: an initial HYBRID_MAP CPU smoke briefly sampled only 0.088 GiB available RAM. It exited without a reported crash but is not the selected practical configuration. Later runs used STREAM_IORING for ramyainfer and `--load-mode none` for llama.cpp. Default mmap loading of llama.cpp also caused a brief low-RAM sample; disabling it avoided that in selected trials. Guards stop sustained low RAM, GPU temperature >=85 C, GPU free memory <256 MiB, or per-command timeout. These are experiment limits, not hardware safety certification. CPU temperature telemetry remains unavailable.
+Memory finding: an initial HYBRID_MAP CPU smoke briefly sampled only 0.088 GiB available RAM. It exited without a reported crash but is not the selected practical configuration. Later runs used STREAM_IORING for raminfer and `--load-mode none` for llama.cpp. Default mmap loading of llama.cpp also caused a brief low-RAM sample; disabling it avoided that in selected trials. Guards stop sustained low RAM, GPU temperature >=85 C, GPU free memory <256 MiB, or per-command timeout. These are experiment limits, not hardware safety certification. CPU temperature telemetry remains unavailable.
 
 Three alternating pairs, same original model / verified sidecar, pp64/tg32, depth 0, six CPU threads. Each command used r=1; mean and sample standard deviation are over three independent runs. These bounded trials replace pp512/tg128 for this stage and do not establish long-context or all-model results.
 
 | Engine / placement | pp64 tokens/s, mean +/- sample SD | tg32 tokens/s, mean +/- sample SD |
 |---|---:|---:|
-| ramyainfer --gpu off --mem-mode stream --ctx 512 | 20.94 +/- 0.74 | 0.963 +/- 0.031 |
+| raminfer --gpu off --mem-mode stream --ctx 512 | 20.94 +/- 0.74 | 0.963 +/- 0.031 |
 | llama-bench b12926, -ngl 28 --load-mode none -b 64 -ub 64 | 405.09 +/- 3.32 | 16.53 +/- 0.52 |
 
-Raw tg32: ramyainfer [0.93, 0.97, 0.99]; llama.cpp [16.240372, 16.214521, 17.135274]. Minimum sampled available RAM: 1.732 GiB (ramyainfer), 2.764 GiB (llama.cpp). Minimum sampled free VRAM for llama.cpp: 800 MiB. Maximum sampled GPU temperature: 49 C. Sampling cannot exclude transients between observations. No selected benchmark hit a resource guard.
+Raw tg32: raminfer [0.93, 0.97, 0.99]; llama.cpp [16.240372, 16.214521, 17.135274]. Minimum sampled available RAM: 1.732 GiB (raminfer), 2.764 GiB (llama.cpp). Minimum sampled free VRAM for llama.cpp: 800 MiB. Maximum sampled GPU temperature: 49 C. Sampling cannot exclude transients between observations. No selected benchmark hit a resource guard.
 
-llama.cpp wins this practical baseline. This is not a pure CPU comparison, exhaustive tuning of its best settings, or evidence of reaching a physical ceiling. Q4_K/Q5_K/Q6_K operations still use CPU kernels in ramyainference, so GPU K-quant kernels and layer placement remain future work. Do not claim all models are optimized or enable automatic whole-model Q4_K_M GPU decode.
+llama.cpp wins this practical baseline. This is not a pure CPU comparison, exhaustive tuning of its best settings, or evidence of reaching a physical ceiling. Q4_K/Q5_K/Q6_K operations still use CPU kernels in raminfer, so GPU K-quant kernels and layer placement remain future work. Do not claim all models are optimized or enable automatic whole-model Q4_K_M GPU decode.
 
 
 ### 2026-12-02 — Opt-in CUDA Q4_K / Q5_K / Q6_K matrix offload
@@ -511,11 +511,11 @@ Alternating 3-run benchmarks on `Qwen3-0.6B-Q8_0` (`-p 512 -n 128 -r 3`, `llama-
 
 | Condition / Engine | pp512 (t/s) | tg128 (t/s) |
 |---|---:|---:|
-| `d=0`, `ramyainfer --gpu auto` | `545.38 ± 6.22` | `217.01 ± 4.50` (`4.61 ms/tok`) |
+| `d=0`, `raminfer --gpu auto` | `545.38 ± 6.22` | `217.01 ± 4.50` (`4.61 ms/tok`) |
 | `d=0`, `llama-bench -ngl 99` | `16182.72 ± 1479.60` | `215.39 ± 1.26` |
-| `d=0`, `ramyainfer --gpu off` (pure CPU) | `548.37 ± 5.83` | `26.80 ± 0.66` |
+| `d=0`, `raminfer --gpu off` (pure CPU) | `548.37 ± 5.83` | `26.80 ± 0.66` |
 | `d=0`, `llama-bench -ngl 0 -dev none` (pure CPU) | `323.12 ± 3.96` | `43.53 ± 0.64` |
-| `d=4096`, `ramyainfer --gpu auto --ctx 8192` | `195.02 ± 9.24` | `120.42 ± 1.27` (`8.30 ms/tok`) |
+| `d=4096`, `raminfer --gpu auto --ctx 8192` | `195.02 ± 9.24` | `120.42 ± 1.27` (`8.30 ms/tok`) |
 | `d=4096`, `llama-bench -ngl 99 -d 4096` | `11787.95 ± 446.84` | `134.72 ± 1.89` |
 
 `RI_CUDA_PROFILE=1` non-graphed decode breakdown (`d=0` `8.019 ms/tok`, `d=4096` `9.130 ms/tok`):
@@ -547,9 +547,9 @@ Final Item 2 verification (`0` failures across all 8 test suites: `test_slice1`,
 
 | Condition / Engine | pp512 (t/s) | tg128 (t/s) |
 |---|---:|---:|
-| `d=0`, `ramyainfer --gpu auto` | `515.14 ± 30.69` | `231.26 ± 5.90` (`[236.87, 225.10, 231.82]`, `4.32 ms/tok`) |
+| `d=0`, `raminfer --gpu auto` | `515.14 ± 30.69` | `231.26 ± 5.90` (`[236.87, 225.10, 231.82]`, `4.32 ms/tok`) |
 | `d=0`, `llama-bench -ngl 99` | `18435.08 ± 680.02` | `213.77 ± 2.55` (`[212.70, 211.94, 216.68]`) |
-| `d=4096`, `ramyainfer --gpu auto --ctx 8192` | `189.78 ± 16.23` | `127.87 ± 4.24` (`[129.18, 123.12, 131.31]`, `7.82 ms/tok`) |
+| `d=4096`, `raminfer --gpu auto --ctx 8192` | `189.78 ± 16.23` | `127.87 ± 4.24` (`[129.18, 123.12, 131.31]`, `7.82 ms/tok`) |
 | `d=4096`, `llama-bench -ngl 99 -d 4096` | `11837.64 ± 73.85` | `135.70 ± 1.07` (`[135.44, 136.88, 134.79]`) |
 
 Summary: `d=0` beats `llama-bench` by `+8.2%` (warm peak runs `237.93 ± 6.17 t/s`, up to `244.66 t/s`, reaching ~88–91% of achievable DRAM BW including KV). `d=4096` closed 82% of the gap (`120.42 -> 127.87..131.39 t/s` vs `llama-bench` `135.70 t/s`); remaining gap at `d=4096` is 128-panel (`o`/`down`) 7th-wave tail across 20 SMs plus prior 2.8s CPU `pp512` heating the shared TDP package (moving `pp512` onto GPU in Item 6 will eliminate that thermal headwind).
@@ -605,7 +605,7 @@ Hardware under test: **NVIDIA GeForce RTX 4050 Laptop GPU** (`sm_89`, 20 SMs, `6
   - Verified in `test_cuda.exe`: `[1c] PQ2_0 / F32-Panel8 / FWHT-1024 (incl. Tensor Core) vs reference: PASS`; `[3d] PQ2_0 17408x5120`: `494 GB/s | 3.72 TOPS` (`M=1`), `16.17 TOPS` (`M=256`); `[5] Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.packed` (`prefix 44/64 layers + head in VRAM`, `4781 MiB`): 17 steps `88.2%` greedy agree, mean logit rel err `0.0056`, `M=5 vs 5x M=1 max_logit_diff=0`.
 - **Item 5a (`Qwen3-30B-A3B-Q4_K_M`, MoE Trunk + VRAM SLRU Expert Cache + Batched K-quant MoE Kernels):**
   - **CPU `M < 16` P-core routing (`src/kernels/kquant.cpp`):** switched `use_e_cores` to `M >= 16` (`max_M >= 16`). `Qwen3-30B-A3B` `--gpu off --profile` improved `tg32` `2.26 ± 0.40 -> 3.13 t/s` (`pp64`: `20.78 ± 7.15 -> 24.36 t/s`).
-  - **Baseline (`cc99090`, 3 alternating runs, `-p 64 -n 32 -r 1 x3`):** `llama-bench b12926 -ngl 99 -ot exps=CPU`: `pp64 = 3.13 ± 0.57 t/s` (`[2.77, 2.84, 3.79]`), `tg32 = 3.85 ± 0.17 t/s` (`[3.86, 4.02, 3.68]`). `ramyainfer --gpu off`: `pp64 = 20.78 ± 7.15 t/s` (`[19.84, 14.14, 28.35]`), `tg32 = 2.26 ± 0.40 t/s` (`[2.03, 2.04, 2.72]`).
+  - **Baseline (`cc99090`, 3 alternating runs, `-p 64 -n 32 -r 1 x3`):** `llama-bench b12926 -ngl 99 -ot exps=CPU`: `pp64 = 3.13 ± 0.57 t/s` (`[2.77, 2.84, 3.79]`), `tg32 = 3.85 ± 0.17 t/s` (`[3.86, 4.02, 3.68]`). `raminfer --gpu off`: `pp64 = 20.78 ± 7.15 t/s` (`[19.84, 14.14, 28.35]`), `tg32 = 2.26 ± 0.40 t/s` (`[2.03, 2.04, 2.72]`).
   - **Step 5.1 (negative/diagnostic finding — trunk-only VRAM offload):** offloading dense trunk (`48/48` layers, `1187 MiB` VRAM, `+220` CPU cache slots) left GPU idle >95% of decode on CPU MoE; `nvidia-smi dmon` showed WDDM downclocking `mclk/pclk` to `405 / 210 MHz` (`~9.7 GB/s`), slowing `attn+lm` to `137.8 ms/tok` (`tg32 = 2.57 t/s`, `pp64 = 29.56..32.99 t/s`).
   - **Step 5.2 (VRAM SLRU MoE Expert Cache + Pinned Staging + Batched `M=1` K-quant MoE Kernels):**
     - Added MoE helper kernels (`moe_shexp_gate_add_f32`, `moe_gather_f32`, `moe_accum_slots_f32` in `qwen35.cu`), `kq_moe_gu_m1` / `kq_moe_dn_m1` (`matmul.cu`, `48` regs on `sm_80/86`, `0` spills across `sm_75..120`), and `blockIdx.y` batching in `swiglu_q8k_f32` (`decode.cu`, `19` regs, `0` spills); regenerated `src/gpu_cuda/kernels_ptx.inc`.
@@ -616,7 +616,7 @@ Hardware under test: **NVIDIA GeForce RTX 4050 Laptop GPU** (`sm_89`, 20 SMs, `6
 #### What Is Not Done / Not Tested
 - **Last uncommitted edit (`f >= 8 && f > vict.freq + 2` SLRU admit bar + removal of temporary `RI_MOE_DIAG`):** built cleanly (`task-3573`), but **`test_slice3`, `test_cuda`, and `Qwen3-30B-A3B` benchmarks were not re-run** afterward because host RAM dropped to `avail 1.45 GiB` (`Commit 27.13 / 34.71 GiB`, `budget B_ram 0.00 GiB`), triggering `Insufficient RAM/commit budget` on load.
 - **Incomplete benchmarks / suites on `nvidia-6gb-peak`:**
-  - Alternating `>= 3`-run `Qwen3-30B-A3B-Q4_K_M` benchmark (`ramyainfer --gpu auto` vs `llama-bench`) after Step 5.2 not completed.
+  - Alternating `>= 3`-run `Qwen3-30B-A3B-Q4_K_M` benchmark (`raminfer --gpu auto` vs `llama-bench`) after Step 5.2 not completed.
   - Alternating 3-run speed tables for `Qwen3.5-0.8B`, `Qwen3.5-4B`, and `Ternary-Bonsai-2.5-27B` vs `llama.cpp` / PrismML not logged in this session.
   - **Item 5b (`Inkling-2-Mini-UD-Q4_K_M`)** and **Item 5c (`Qwen3.6-35B-A3B-UD-Q4_K_M`)** CUDA paths, `Test T` (`test_slice3_kernels`), and benchmarks not started.
   - Final 8-suite verification (`test_slice1`, `test_slice2_kernels`, `test_slice2`, `test_slice3_kernels`, `test_slice3 --real`, `test_inkling2`, `test_slice4`, `test_cuda`) not re-run after the final edit.

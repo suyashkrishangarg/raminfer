@@ -1,4 +1,4 @@
-# ramyainfer guide
+# raminfer guide
 
 **Part 1** is for everyone, even if you have never used a terminal: get the program, get a model, chat.
 **Part 2** is the technical reference: building from source, every command and option, the server API, tests.
@@ -18,25 +18,25 @@
 
 ## Step 1 — Get the program
 
-1. Open **https://github.com/suyashkrishangarg/ramyainference/releases** in your web browser.
-2. Under the newest version, click **ramyainfer-windows-x64.zip** (on Linux: **ramyainfer-linux-x64.tar.gz**). It downloads.
+1. Open **https://github.com/suyashkrishangarg/raminfer/releases** in your web browser.
+2. Under the newest version, click **raminfer-windows-x64.zip** (on Linux: **raminfer-linux-x64.tar.gz**). It downloads.
 3. Open your **Downloads** folder. **Right-click** the zip file, choose **Extract All…**, then click **Extract**.
-   A folder called `ramyainfer` opens. Inside is **ramyainfer.exe**.
+   A folder called `raminfer` opens. Inside is **raminfer.exe**.
 
 > No file on the Releases page yet? The program has to be built once from the source code. Follow
 > [Build it yourself](#build-it-yourself-windows) in Part 2, or ask someone who has built it to send you the
-> `ramyainfer.exe` file.
+> `raminfer.exe` file.
 
 ## Step 2 — Start it and download a model
 
-1. **Double-click `ramyainfer.exe`.** A black window opens.
+1. **Double-click `raminfer.exe`.** A black window opens.
    - If a blue box says **"Windows protected your PC"**: click **More info**, then **Run anyway**. This appears because
      the program is new and not signed by a company. It does not mean something is wrong.
 2. The black window says there is no model yet and asks if it should download one. A **model** is the AI's "brain":
    one big file you download once.
    Type the letter **y** and press **Enter**.
 3. Wait for the download to finish (a progress bar shows how far it is; a few minutes on a normal connection).
-   If the internet drops, just start `ramyainfer.exe` again: the download continues where it stopped.
+   If the internet drops, just start `raminfer.exe` again: the download continues where it stopped.
 
 ## Step 3 — Chat
 
@@ -53,12 +53,12 @@ The answer appears word by word. Then type your next message.
 
 ## Chat in your web browser instead (nicer)
 
-1. Open the `ramyainfer` folder (the one with `ramyainfer.exe`).
+1. Open the `raminfer` folder (the one with `raminfer.exe`).
 2. Click in the **address bar** at the top of the folder window (where it shows the folder's name), type `cmd` and press
    **Enter**. A black window opens in that folder.
 3. Type this and press **Enter**:
    ```
-   ramyainfer web
+   raminfer web
    ```
 4. Your web browser opens a chat page (the same one llama.cpp uses). Type in the box at the bottom and press **Enter**.
    - The **list on the left** keeps your old chats; **New chat** starts a fresh one.
@@ -79,14 +79,14 @@ A simpler page is at `http://127.0.0.1:8080/lite`.
 
 Qwen3.5 models can look at pictures and answer questions about them: "what is in this photo?", "read the text on
 this sign", "which shape is on the left?". For that the model needs a second, smaller file, its **vision file**
-(its name starts with `mmproj`). `ramyainfer pull qwen3.5-4b` downloads it together with the model, so usually there
+(its name starts with `mmproj`). `raminfer pull qwen3.5-4b` downloads it together with the model, so usually there
 is nothing to do. The startup line says **sees images** when it was found.
 
-**In the browser** (`ramyainfer web`): click the **paperclip / +** next to the message box, choose a picture
+**In the browser** (`raminfer web`): click the **paperclip / +** next to the message box, choose a picture
 (JPG, PNG, BMP or GIF), type your question and press **Enter**. You can ask more questions about the same picture
 afterwards, and add other pictures later in the same chat.
 
-**In the black window** (`ramyainfer chat`): type `/image` followed by the picture's file name, press **Enter**, then
+**In the black window** (`raminfer chat`): type `/image` followed by the picture's file name, press **Enter**, then
 type your question:
 
 ```
@@ -109,13 +109,13 @@ Good to know:
 Bigger models are smarter but slower and need more memory. In the black window type:
 
 ```
-ramyainfer pull
+raminfer pull
 ```
 
 It lists the models that work with this program and tells you which ones fit your computer. Download one by name:
 
 ```
-ramyainfer pull qwen3.5-4b
+raminfer pull qwen3.5-4b
 ```
 
 The Qwen3.5 models also get their vision file (for pictures, see above); add `--no-vision` to skip it.
@@ -124,7 +124,7 @@ The Qwen3.5 models also get their vision file (for pictures, see above); add `--
 size you want:
 
 ```
-ramyainfer pull unsloth/Qwen3.5-4B-GGUF:Q8_0
+raminfer pull unsloth/Qwen3.5-4B-GGUF:Q8_0
 ```
 
 Without `:...` it picks `Q4_K_M` (a good balance of size and quality). If the name does not match a file, it lists
@@ -135,10 +135,10 @@ the files the page has. The model must be a GGUF file of a kind this program sup
 page asks you to accept terms first). For these, sign in once with a Hugging Face access token:
 
 1. Make a token at https://huggingface.co/settings/tokens ("Read" access is enough).
-2. Run `ramyainfer login` and paste it (or sign in under **Models → Account** in the web page).
+2. Run `raminfer login` and paste it (or sign in under **Models → Account** in the web page).
 3. For a gated model, open its page on huggingface.co and accept its terms with the same account.
 
-`ramyainfer logout` deletes the saved token. A token in the `HF_TOKEN` environment variable, or one saved by the
+`raminfer logout` deletes the saved token. A token in the `HF_TOKEN` environment variable, or one saved by the
 Hugging Face CLI (`hf auth login`), is used too. The token stays on your computer and is sent only to huggingface.co.
 
 | Your computer's memory | Good choice | Download |
@@ -147,36 +147,36 @@ Hugging Face CLI (`hf auth login`), is used too. The token stays on your compute
 | 8 GB | `qwen3.5-4b` (good everyday assistant) or `nanbeige4.3-3b` (strong at reasoning, thinks first) | 2.7–2.8 GB |
 | 16 GB or more | `qwen3.5-9b`, or the big `inkling-2-mini` / `qwen3.6-35b-a3b` / `unsloth/Qwen4-35B-A3B-GGUF` (slower, smartest) | 5.7–35 GB |
 
-If you have more than one model, `ramyainfer chat` and `ramyainfer web` show a numbered list. Type the number and press
-Enter. To pick one directly: `ramyainfer chat -m models\Qwen3.5-4B-Q4_K_M.gguf`.
+If you have more than one model, `raminfer chat` and `raminfer web` show a numbered list. Type the number and press
+Enter. To pick one directly: `raminfer chat -m models\Qwen3.5-4B-Q4_K_M.gguf`.
 
 ## Useful extras
 
 | Type this | What it does |
 |---|---|
-| `ramyainfer chat` | chat in the black window |
-| `ramyainfer web` | chat in the browser |
-| `ramyainfer chat --think low` | the model thinks before answering (`off`, `low`, `medium`, `high`) |
-| `ramyainfer chat --system "Answer like a pirate."` | give the assistant standing instructions |
+| `raminfer chat` | chat in the black window |
+| `raminfer web` | chat in the browser |
+| `raminfer chat --think low` | the model thinks before answering (`off`, `low`, `medium`, `high`) |
+| `raminfer chat --system "Answer like a pirate."` | give the assistant standing instructions |
 | `/think low` (while chatting) | turn thinking on; `/think off` turns it off |
 | `/image photo.jpg` (while chatting) | show the model a picture, then ask about it |
 | `/save trip` and `/load trip` (while chatting) | keep a conversation and continue it later |
-| `ramyainfer serve` | a server that other apps can talk to, see [Part 2](#openai-compatible-server-serve) |
+| `raminfer serve` | a server that other apps can talk to, see [Part 2](#openai-compatible-server-serve) |
 
 ## If something goes wrong
 
 | What you see | What to do |
 |---|---|
-| The window opens and closes at once | Open a black window in the folder (Step "Chat in your web browser", points 1–2) and type `ramyainfer chat` to see the message. |
+| The window opens and closes at once | Open a black window in the folder (Step "Chat in your web browser", points 1–2) and type `raminfer chat` to see the message. |
 | "Windows protected your PC" | Click **More info**, then **Run anyway**. |
-| "No model found yet" | Type `ramyainfer pull qwen3.5-0.8b`, then `ramyainfer chat`. |
+| "No model found yet" | Type `raminfer pull qwen3.5-0.8b`, then `raminfer chat`. |
 | The download stopped | Run the same `pull` command again: it continues. |
-| "too big for this computer" | Pick a smaller model from `ramyainfer pull`. |
+| "too big for this computer" | Pick a smaller model from `raminfer pull`. |
 | Answers are very slow | Use a smaller model. Plug in a laptop's charger (on battery it runs slower). Close other big programs. The program runs at low priority so the PC stays usable; if nothing else is running and you want every bit of speed, add `--priority normal`. |
-| "Cannot listen on 127.0.0.1:8080" | The web chat is already open in another black window. Use that one, or type `ramyainfer web --port 8081`. |
-| The answer is cut off | Type `continue`, or start with a larger limit: `ramyainfer chat -n 4096`. |
+| "Cannot listen on 127.0.0.1:8080" | The web chat is already open in another black window. Use that one, or type `raminfer web --port 8081`. |
+| The answer is cut off | Type `continue`, or start with a larger limit: `raminfer chat -n 4096`. |
 | Wrong or silly answers | Small models make mistakes (the tiny `qwen3.5-0.8b` even gets some sums wrong). Try a bigger model or `--think low`. |
-| "This model cannot see images" | The vision file is missing. Download the model again with `ramyainfer pull <name>` (it only fetches what is missing). |
+| "This model cannot see images" | The vision file is missing. Download the model again with `raminfer pull <name>` (it only fetches what is missing). |
 | "Could not read the image" | Use a JPG, PNG, BMP or GIF file. HEIC photos from iPhones and WEBP pictures need converting first (open and "Save as" PNG). |
 
 ---
@@ -216,10 +216,10 @@ Enter. To pick one directly: `ramyainfer chat -m models\Qwen3.5-4B-Q4_K_M.gguf`.
 3. Open **PowerShell** (Windows key, type `powershell`, Enter) and run:
 
 ```powershell
-git clone https://github.com/suyashkrishangarg/ramyainference.git
-cd ramyainference
+git clone https://github.com/suyashkrishangarg/raminfer.git
+cd raminfer
 cmd /c "call `"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat`" && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build"
-.\build\ramyainfer.exe chat
+.\build\raminfer.exe chat
 ```
 
 If you installed Visual Studio Community instead of the Build Tools, replace `BuildTools` with `Community` in that
@@ -233,17 +233,17 @@ Dependencies (`third_party/xbyak`, `third_party/xxhash`) are included in the rep
 GCC 12+ or Clang 15+, CMake 3.24+, Ninja:
 
 ```bash
-git clone https://github.com/suyashkrishangarg/ramyainference.git && cd ramyainference
+git clone https://github.com/suyashkrishangarg/raminfer.git && cd raminfer
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
-./build/ramyainfer pull qwen3.5-0.8b && ./build/ramyainfer chat
+./build/raminfer pull qwen3.5-0.8b && ./build/raminfer chat
 ```
 
-On Google Colab, `notebooks/colab_ramyainference.ipynb` builds this engine and llama.cpp, downloads every supported
+On Google Colab, `notebooks/colab_raminfer.ipynb` builds this engine and llama.cpp, downloads every supported
 model, runs all tests and benchmarks both engines on CPU and GPU in one **Run all** (3–4 hours).
 `notebooks/colab_gpu_quick.ipynb` is the short version (30–45 minutes): GPU benchmarks of four models only.
 
 Built programs in `build/`:
-- `ramyainfer` — the program (all commands below)
+- `raminfer` — the program (all commands below)
 - `test_slice1`, `test_slice2_kernels`, `test_slice2`, `test_slice3_kernels`, `test_slice3`, `test_inkling2`,
   `test_slice4`, `test_cuda` — verification suites (see [Tests](#running-the-verification-suites))
 
@@ -294,7 +294,7 @@ A small model can guess the next few words and the big model checks all the gues
 the same as writing one word. It keeps only the guesses it would have written itself, so **the answer is exactly
 the same**, it just arrives sooner. `chat` and `serve` do this on their own (`--draft auto`) when the `models`
 folder has a Qwen3.5 model at least 5 times smaller than the one you chat with, for example
-Qwen3.5-0.8B next to `Qwen3.5-9B-Q4_K_M` (get it with `ramyainfer pull qwen3.5-0.8b`). The startup line
+Qwen3.5-0.8B next to `Qwen3.5-9B-Q4_K_M` (get it with `raminfer pull qwen3.5-0.8b`). The startup line
 names the helper ("draft model ...").
 
 Measured on a laptop (Core i5-13420H, 16 GB RAM), Qwen3.5-9B Q4_K_M with Qwen3.5-0.8B Q4_K_M helping, in tokens per second:
@@ -313,9 +313,9 @@ Qwen3.6-35B-A3B are left as they are. The helper uses 0.5–0.8 GB of RAM and is
 free. `--draft off` turns it off; `--draft <file>` picks one.
 
 **No helper? The model's own draft head.** Qwen3.5 models were trained with a small extra layer that guesses the
-next word (an "MTP head"). GGUF files leave it out, so `ramyainfer pull` fetches just that part (241 MB for 4B,
+next word (an "MTP head"). GGUF files leave it out, so `raminfer pull` fetches just that part (241 MB for 4B,
 487 MB for 9B) from the original Qwen checkpoint into `models\Qwen3.5-4B.mtp.safetensors` for Qwen3.5 models of 4B
-and more. For a model you already have, run `ramyainfer pull-mtp models\Qwen3.5-4B-Q4_K_M.packed` (`pull --no-mtp`
+and more. For a model you already have, run `raminfer pull-mtp models\Qwen3.5-4B-Q4_K_M.packed` (`pull --no-mtp`
 skips it). `chat`, `web` and `serve` then use it on their own, and the startup line says "draft head ...". The answer is
 again exactly the same. The helper model is faster where you have both, so the head is used only when there is no
 helper:
@@ -335,7 +335,7 @@ one go. The big model checks the block in one pass and keeps the words it agrees
 exactly the same. Get it with:
 
 ```
-ramyainfer pull-dflash models\Qwen3.5-9B-Q4_K_M.packed
+raminfer pull-dflash models\Qwen3.5-9B-Q4_K_M.packed
 ```
 
 This puts it in `models\Qwen3.5-9B-DFlash\` (2.6 GB for 9B, 1.3 GB for 4B; published for Qwen3.5 4B, 9B and 27B).
@@ -403,7 +403,7 @@ A LoRA is a small add-on file (usually a few MB to a few hundred MB) that someon
 style, language or skill, without changing the model file. Load one with `--lora`:
 
 ```powershell
-.\build\ramyainfer.exe chat -m models\Qwen3.5-4B-Q4_K_M.packed --lora my-adapter
+.\build\raminfer.exe chat -m models\Qwen3.5-4B-Q4_K_M.packed --lora my-adapter
 ```
 
 - **Hugging Face (PEFT) adapters work directly.** Point `--lora` at the downloaded folder (the one with
@@ -431,7 +431,7 @@ line shows how many prompt tokens were new).
 ### `run` options
 
 ```powershell
-.\build\ramyainfer.exe run -m models\Qwen3.5-0.8B-Q8_0.packed [options]
+.\build\raminfer.exe run -m models\Qwen3.5-0.8B-Q8_0.packed [options]
 ```
 
 | Flag | Default | Description |
@@ -482,7 +482,7 @@ Save the shape you want in a file, e.g. `person.json`:
 `{"type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer"}},"required":["name","age"]}`, then:
 
 ```powershell
-.\build\ramyainfer.exe chat -m models\Qwen3.5-2B-Q8_0.packed --json-schema-file person.json
+.\build\raminfer.exe chat -m models\Qwen3.5-2B-Q8_0.packed --json-schema-file person.json
 ```
 
 Supported schema parts: `type` (object, array, string, integer, number, boolean, null), `properties`, `required`,
@@ -506,7 +506,7 @@ also with `--temp` and penalties. Listing the 8 planets with a 5-field schema on
 ## OpenAI-compatible server (`serve`)
 
 ```powershell
-.\build\ramyainfer.exe serve -m models\Qwen3.5-4B-Q4_K_M.packed --port 8080 --ctx 8192
+.\build\raminfer.exe serve -m models\Qwen3.5-4B-Q4_K_M.packed --port 8080 --ctx 8192
 ```
 
 Options: `--host` (default `127.0.0.1`), `--port` (8080), `--ctx`, `-t`, `--gpu`, `--speculate`, `--draft` (as in
@@ -532,7 +532,7 @@ a 14-turn chat ran to the end; 11 of the 14 requests re-used the cache.
 the number). The model reads its weights once per step for all of them together, so the total speed goes up a
 lot while each person's reply gets somewhat slower. Measured on Qwen3.5-4B Q4_K_M (i5-13420H, 96-token replies):
 
-| requests at once | ramyainfer, total tokens/s | llama-server `-np 8`, total tokens/s |
+| requests at once | raminfer, total tokens/s | llama-server `-np 8`, total tokens/s |
 |---|---|---|
 | 1 | 14.3 | 12.2 |
 | 2 | 24.0 | 14.2 |
@@ -565,7 +565,7 @@ again: the last 8 are kept, and the conversation's cache is reused as with text.
 
 Speed of looking at a picture, Qwen3.5-0.8B's projector on a Core i5-13420H (both engines on 8 threads, same file):
 
-| Picture | ramyainfer | llama.cpp b12669 (`llama-mtmd-cli`) |
+| Picture | raminfer | llama.cpp b12669 (`llama-mtmd-cli`) |
 | :--- | :--- | :--- |
 | 448 x 320 (140 tokens) | 355 ms | 475 ms |
 | 768 x 768 (576 tokens) | 2.07 s | 2.53 s |
@@ -582,15 +582,15 @@ the previous one is loaded again and the request gets an error. `--no-switch` ke
 
 **Any model on this computer.** Besides the `models` folder, `chat`, `web` and `serve` see:
 
-- models you added, with `ramyainfer models add <file or folder>` or in the web page (below);
+- models you added, with `raminfer models add <file or folder>` or in the web page (below);
 - the folders other apps download to: LM Studio, the Hugging Face cache, llama.cpp's `-hf` downloads, GPT4All, Jan,
   `Downloads` and a `models` folder in your user folder.
 
-`ramyainfer models` lists them all with their folders, and `ramyainfer models remove <path>` takes one off the list (the
-file stays where it is). `-m` takes any path, for example `ramyainfer chat -m "D:\AI\some-model-Q4_K_M.gguf"`. A
+`raminfer models` lists them all with their folders, and `raminfer models remove <path>` takes one off the list (the
+file stays where it is). `-m` takes any path, for example `raminfer chat -m "D:\AI\some-model-Q4_K_M.gguf"`. A
 `.gguf` is converted once to a `.packed` file next to it. If that folder cannot be written to (another app's folder, a
-read-only drive), the `.packed` file goes to `%LOCALAPPDATA%\ramyainfer\packed` instead. The original file is never
-changed. The list is kept in `%APPDATA%\ramyainfer\library.json`.
+read-only drive), the `.packed` file goes to `%LOCALAPPDATA%\raminfer\packed` instead. The original file is never
+changed. The list is kept in `%APPDATA%\raminfer\library.json`.
 
 In the web page, the **Models** button (bottom right) opens the Models window. It has four sections on the left.
 
@@ -603,7 +603,7 @@ memory are marked. A filter box at the top narrows the list.
   for it in the taskbar.
 
 **Discover** searches Hugging Face live as you type. Sort with **Popular**, **Trending**, **Newest** or **Most liked**.
-**Only models that run here** (on by default) hides models of a type ramyainfer cannot run yet. Each result shows:
+**Only models that run here** (on by default) hides models of a type raminfer cannot run yet. Each result shows:
 
 - **Runs here**, its size in parameters and its context length;
 - **Private** or **Gated** when that applies;
@@ -615,17 +615,17 @@ memory are marked. A filter box at the top narrows the list.
 - a bar comparing its size with this computer's memory: **Fits in memory**, **Tight fit** or **Bigger than memory**;
 - **Recommended** on the smallest Q4_K_M that fits;
 - **Draft helper** on files that only speed up another model (not chat models);
-- **Format not supported yet** for quantizations ramyainfer cannot run.
+- **Format not supported yet** for quantizations raminfer cannot run.
 
 **Download** fetches the file into the `models` folder. **Downloads** shows the progress. Cancel stops a download,
 and Resume continues where it stopped. The download includes the model's vision file and, for Qwen3.5 4B and larger,
-its draft head. When it finishes, **Use** loads it. Downloads are made by ramyainfer with `curl` and stop when the
+its draft head. When it finishes, **Use** loads it. Downloads are made by raminfer with `curl` and stop when the
 server closes.
 
 **Account** is where you sign in to Hugging Face with an access token (see
 [private and gated models](#choosing-a-model)). Signed in, Discover also shows your private models, and gated models
 download once you have accepted their terms. Without a token, the search goes from your browser straight to
-huggingface.co. With one, it goes through ramyainfer, which adds the token. Opening the page at
+huggingface.co. With one, it goes through raminfer, which adds the token. Opening the page at
 `http://127.0.0.1:8080/#models` opens the Models window directly.
 
 You can also paste a path. A request may also name a model by its full path (`"model": "D:\\AI\\x.gguf"`). Adding,
@@ -714,7 +714,7 @@ The server also speaks Ollama's API, so apps written for Ollama (Open WebUI, Con
 JavaScript libraries, ...) work unchanged. Start it on Ollama's port:
 
 ```powershell
-.\build\ramyainfer.exe serve -m models\Qwen3.5-4B-Q4_K_M.packed --port 11434
+.\build\raminfer.exe serve -m models\Qwen3.5-4B-Q4_K_M.packed --port 11434
 ```
 
 | Endpoint | Notes |
@@ -725,7 +725,7 @@ JavaScript libraries, ...) work unchanged. Start it on Ollama's port:
 | `GET /api/tags`, `GET /api/ps`, `POST /api/show`, `GET /api/version` | the models in `models` (`tags`), the loaded one (`ps`), its template and context length (`show`) |
 
 The `model` field picks the model, as described above for `/v1/models`. `/api/pull` and the other model-management
-endpoints return 501 (use `ramyainfer pull` to download).
+endpoints return 501 (use `raminfer pull` to download).
 
 ### Apps made for Claude or for OpenAI's Responses API
 
@@ -775,10 +775,10 @@ kernels stream without gathers. They load faster. `run` and `bench` create the `
 automatically the first time; `chat`/`web`/`serve` load a `.gguf` directly too.
 
 ```powershell
-.\build\ramyainfer.exe pack models\Qwen3.5-0.8B-Q8_0.gguf            # sibling .packed, original untouched
-.\build\ramyainfer.exe pack --inplace models\Qwen3.5-0.8B-Q8_0.gguf  # in place, crash-safe journal (not for PTQ1_0, K-quant or MoE models)
-.\build\ramyainfer.exe unpack models\Qwen3.5-0.8B-Q8_0.packed restored.gguf   # byte-identical GGUF (SHA-256 checked)
-.\build\ramyainfer.exe inspect models\Qwen3.5-0.8B-Q8_0.packed
+.\build\raminfer.exe pack models\Qwen3.5-0.8B-Q8_0.gguf            # sibling .packed, original untouched
+.\build\raminfer.exe pack --inplace models\Qwen3.5-0.8B-Q8_0.gguf  # in place, crash-safe journal (not for PTQ1_0, K-quant or MoE models)
+.\build\raminfer.exe unpack models\Qwen3.5-0.8B-Q8_0.packed restored.gguf   # byte-identical GGUF (SHA-256 checked)
+.\build\raminfer.exe inspect models\Qwen3.5-0.8B-Q8_0.packed
 ```
 
 > PQ2_0 (Ternary Bonsai) panels use the bit-plane layout `P_ROWPANEL8_PQ2PL` since 2026-12-01; an older Bonsai
@@ -787,15 +787,15 @@ automatically the first time; `chat`/`web`/`serve` load a `.gguf` directly too.
 ## Checking your machine
 
 ```powershell
-.\build\ramyainfer.exe probe      # CPU features, P/E cores, RAM budget, GPU memory, IoRing support
-.\build\ramyainfer.exe bench-hw   # memory bandwidth, GEMV streaming rate, P vs P+E scaling, GEMM GOP/s
-.\build\ramyainfer.exe bench-io C:\path\to\large_model.gguf   # unbuffered SSD read speed
+.\build\raminfer.exe probe      # CPU features, P/E cores, RAM budget, GPU memory, IoRing support
+.\build\raminfer.exe bench-hw   # memory bandwidth, GEMV streaming rate, P vs P+E scaling, GEMM GOP/s
+.\build\raminfer.exe bench-io C:\path\to\large_model.gguf   # unbuffered SSD read speed
 ```
 
 ## Running the verification suites
 
 The suites expect models in `models\` (or `$RI_MODELS_DIR` on Linux): `Qwen3.5-0.8B-Q8_0.packed` for the Slice 1–2,
-feature and chat suites (`ramyainfer pull qwen3.5-0.8b`, then `ramyainfer pack`), plus Qwen3.5 / Bonsai / MoE models
+feature and chat suites (`raminfer pull qwen3.5-0.8b`, then `raminfer pack`), plus Qwen3.5 / Bonsai / MoE models
 for `test_slice3 --real`, `Qwen3.5-0.8B-Q4_K_M.packed` (draft-model test) and `vision/mmproj-Qwen3.5-0.8B-F16.gguf`
 (picture test). Suites skip the tests whose model is missing.
 

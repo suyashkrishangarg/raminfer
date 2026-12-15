@@ -1,7 +1,7 @@
 // OpenAI-compatible HTTP server with a built-in chat web page (ARCHITECTURE.md §15, Slice 6).
 //
-//   ramyainfer serve -m <model> [--host 127.0.0.1] [--port 8080] [--ctx 4096] [-t threads] [--speculate]
-//   ramyainfer web   [-m <model>]          same, and opens the chat page in the browser
+//   raminfer serve -m <model> [--host 127.0.0.1] [--port 8080] [--ctx 4096] [-t threads] [--speculate]
+//   raminfer web   [-m <model>]          same, and opens the chat page in the browser
 //
 // Endpoints (llama-server compatible where they overlap):
 //   GET  /                       llama.cpp's chat web UI (third_party/llama-ui), served gzipped
@@ -477,7 +477,7 @@ void setup_parallel(ServerState& st) {
 }
 
 // Switches to the model a request names, if it is another model in the models folder (by file name, or by
-// its `ramyainfer pull` name). Unknown names keep the loaded model: many apps send a fixed name.
+// its `raminfer pull` name). Unknown names keep the loaded model: many apps send a fixed name.
 // Runs on the model thread; refuses while parallel requests are still using the current model.
 // A full path to a model file also works when the server listens on this computer only (local_only): any model on
 // the computer can be loaded, while a server open to the network only offers the models it lists.
@@ -1217,7 +1217,7 @@ std::string props_json(const ServerState& st) {
          ",\"supports_string_content\":true,\"supports_system_role\":true,\"supports_tool_calls\":false,"
          "\"supports_tools\":false,\"supports_typed_content\":false,\"reasoning_effort_levels\":" +
          (levels ? "[\"low\",\"medium\",\"high\"]" : "[]") + ",\"reasoning_effort_rejected\":[]},";
-    j += "\"build_info\":\"ramyainfer\",\"is_sleeping\":false,\"cors_proxy_enabled\":false,";
+    j += "\"build_info\":\"raminfer\",\"is_sleeping\":false,\"cors_proxy_enabled\":false,";
     // Ours (used by /lite and scripts).
     j += "\"n_ctx\":" + n_ctx + ",\"chat_format\":\"" + style_name(e.style()) + "\",\"architecture\":\"" +
          json_escape(e.arch()) + "\",\"description\":\"" + json_escape(e.description()) + "\"}";
@@ -1401,7 +1401,7 @@ std::string models_json(const ServerState& st) {
         if (!data.empty()) { data += ","; models += ","; }
         data += "{\"id\":\"" + id + "\",\"aliases\":[\"" + id + "\"],\"tags\":[],\"object\":\"model\","
                 "\"architecture\":{\"input_modalities\":[\"text\"" + (sees ? ",\"image\"" : "") + "],\"output_modalities\":[\"text\"]},\"created\":" +
-                std::to_string(unix_now()) + ",\"owned_by\":\"ramyainfer\",\"status\":{\"value\":\"" +
+                std::to_string(unix_now()) + ",\"owned_by\":\"raminfer\",\"status\":{\"value\":\"" +
                 (m.loaded ? "loaded" : "unloaded") + "\"},\"meta\":{\"size\":" + std::to_string(m.bytes) + ctx + "}}";
         models += "{\"name\":\"" + id + "\",\"model\":\"" + id + "\",\"type\":\"model\","
                   "\"capabilities\":[\"completion\"" + (sees ? ",\"vision\"" : "") + "],\"details\":{\"format\":\"gguf\"}}";
@@ -1555,7 +1555,7 @@ std::string ollama_show_json(const ServerState& st) {
 }
 
 // Downloads started from the web page's Hugging Face browser. Each runs on its own thread; the page polls
-// /ramyainfer/downloads for progress. They finish into the models folder, where the model list finds them.
+// /raminfer/downloads for progress. They finish into the models folder, where the model list finds them.
 struct DlJob {
     int id = 0;
     std::string repo, file, state = "starting", error, part, path; // state: starting|downloading|extras|done|failed|cancelled
@@ -1624,7 +1624,7 @@ std::string downloads_json() {
 }
 
 // A request made by this server's own page (or by a program such as curl, which sends no Origin), not by another
-// web site the browser happens to have open: the /ramyainfer/ endpoints below can open windows and load files.
+// web site the browser happens to have open: the /raminfer/ endpoints below can open windows and load files.
 bool same_origin(const HttpRequest& req) {
     if (!req.fetch_site.empty() && req.fetch_site != "same-origin" && req.fetch_site != "none") return false;
     if (req.origin.empty()) return true;
@@ -1634,15 +1634,15 @@ bool same_origin(const HttpRequest& req) {
 // The Models panel of the web page (src/app/webui/models_panel.js): every model on this computer, the model library,
 // the system file picker and "show in folder". Returns false if `path` is not one of these endpoints.
 bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const std::string& path) {
-    if (path.rfind("/ramyainfer/", 0) != 0 || path == "/ramyainfer/models.js") return false;
+    if (path.rfind("/raminfer/", 0) != 0 || path == "/raminfer/models.js") return false;
     namespace fs = std::filesystem;
     const bool manage = st.local_only && st.allow_switch;
-    if (path == "/ramyainfer/downloads" && req.method == "GET") {
+    if (path == "/raminfer/downloads" && req.method == "GET") {
         send_response(s, 200, "OK", downloads_json());
         return true;
     }
     // Hugging Face with the user's token: only for this computer's own page (the token stays on this computer).
-    if (path == "/ramyainfer/hf-account" && req.method == "GET") {
+    if (path == "/raminfer/hf-account" && req.method == "GET") {
         if (!manage || !same_origin(req)) { send_error(s, 403, "Forbidden", "only from this computer's own page"); return true; }
         std::string src;
         const bool has = !hf_token(&src).empty();
@@ -1651,7 +1651,7 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
                                         "\",\"user\":\"" + json_escape(who) + "\"}");
         return true;
     }
-    if (path == "/ramyainfer/hf" && req.method == "GET") { // ?p=/api/models...: the Hugging Face API, signed in
+    if (path == "/raminfer/hf" && req.method == "GET") { // ?p=/api/models...: the Hugging Face API, signed in
         if (!manage || !same_origin(req)) { send_error(s, 403, "Forbidden", "only from this computer's own page"); return true; }
         const size_t q = req.path.find("?p=");
         const std::string api = q == std::string::npos ? std::string() : req.path.substr(q + 3);
@@ -1677,7 +1677,7 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
         else send_response(s, 200, "OK", body);
         return true;
     }
-    if (path == "/ramyainfer/library" && req.method == "GET") {
+    if (path == "/raminfer/library" && req.method == "GET") {
         std::string loaded;
         { std::shared_lock<std::shared_mutex> lk(st.model_mu); loaded = narrow_utf8(st.engine_opts.model_path); }
         std::error_code ec;
@@ -1725,21 +1725,21 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
     if (!jr) { send_error(s, 400, "Bad Request", "invalid JSON body"); return true; }
     const std::string arg = get_str(*jr, "path");
     auto ok = [&](const std::string& extra) { send_response(s, 200, "OK", "{\"ok\":true" + extra + "}"); };
-    if (path == "/ramyainfer/browse") {
+    if (path == "/raminfer/browse") {
         const std::string picked = pick_model_path_dialog(get_str(*jr, "kind") == "folder");
         if (!picked.empty()) {
             const std::string err = model_library_add(picked);
             if (!err.empty()) { send_error(s, 400, "Bad Request", err); return true; }
         }
         ok(",\"path\":\"" + json_escape(picked) + "\"");
-    } else if (path == "/ramyainfer/add") {
+    } else if (path == "/raminfer/add") {
         const std::string err = model_library_add(arg);
         if (!err.empty()) send_error(s, 400, "Bad Request", err);
         else ok("");
-    } else if (path == "/ramyainfer/remove") {
+    } else if (path == "/raminfer/remove") {
         if (!model_library_remove(arg)) send_error(s, 404, "Not Found", "not in the model list: " + arg);
         else ok("");
-    } else if (path == "/ramyainfer/reveal") {
+    } else if (path == "/raminfer/reveal") {
         std::string target = arg;
         if (target.empty()) { // the models folder
             std::error_code ec;
@@ -1748,7 +1748,7 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
         }
         if (!reveal_in_file_manager(target)) send_error(s, 404, "Not Found", "cannot open " + target);
         else ok("");
-    } else if (path == "/ramyainfer/download") {
+    } else if (path == "/raminfer/download") {
         auto j = std::make_shared<DlJob>();
         j->repo = get_str(*jr, "repo");
         j->file = get_str(*jr, "file");
@@ -1766,14 +1766,14 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
         }
         std::thread([j, extras] { run_download(j, extras); }).detach();
         ok(",\"id\":" + std::to_string(j->id));
-    } else if (path == "/ramyainfer/download/cancel") {
+    } else if (path == "/raminfer/download/cancel") {
         const JsonValue* idv = jr->get("id");
         const int id = idv && idv->as_double() ? static_cast<int>(*idv->as_double()) : 0;
         std::lock_guard<std::mutex> lk(g_dl_mu);
         bool hit = false;
         for (auto& o : g_dl) if (o->id == id) { o->cancel = true; hit = true; }
         if (hit) ok(""); else send_error(s, 404, "Not Found", "no such download");
-    } else if (path == "/ramyainfer/hf-token") {
+    } else if (path == "/raminfer/hf-token") {
         const std::string err = hf_token_save(get_str(*jr, "token"));
         if (!err.empty()) { send_error(s, 400, "Bad Request", err); return true; }
         std::string src;
@@ -1787,7 +1787,7 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
         }
         ok(std::string(",\"token\":") + (has ? "true" : "false") + ",\"source\":\"" + src + "\",\"user\":\"" +
            json_escape(who) + "\"");
-    } else if (path == "/ramyainfer/use") {
+    } else if (path == "/raminfer/use") {
         std::error_code ec;
         if (!is_model_file_path(arg) || !fs::is_regular_file(widen_utf8(arg), ec)) {
             send_error(s, 400, "Bad Request", "not a model file (.gguf or .packed): " + arg);
@@ -1900,7 +1900,7 @@ void handle_client(SOCKET s, ServerState& st) {
         if (st.engine) send_response(s, 200, "OK", ollama_show_json(st));
         else send_ollama_error(s, 503, "Service Unavailable", "no model is loaded");
     } else if (path.rfind("/api/", 0) == 0) {
-        send_ollama_error(s, 501, "Not Implemented", "this Ollama endpoint is not supported by ramyainfer");
+        send_ollama_error(s, 501, "Not Implemented", "this Ollama endpoint is not supported by raminfer");
     } else if (req.method == "POST" && path == "/tokenize") {
         handle_tokenize(s, st, req);
     } else if (req.method == "POST" && path == "/detokenize") {
@@ -2068,7 +2068,7 @@ int cmd_serve(int argc, char** argv, bool web) {
         else if (a == "--no-switch") o.allow_switch = false;
         else if (a == "--slot-save-path") o.slot_save_path = next();
         else if (a == "-h" || a == "--help") {
-            std::printf("ramyainfer %s [-m model] [--host 127.0.0.1] [--port 8080] [--ctx 4096] [-t threads]\n"
+            std::printf("raminfer %s [-m model] [--host 127.0.0.1] [--port 8080] [--ctx 4096] [-t threads]\n"
                         "               [--gpu auto|cuda|vk|off] [--speculate] [--draft auto|off|PATH] [--cache-ram MB] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH] [--parallel N] [--pooling mean|last] [--alias name] [--%s] [--no-switch]\n"
                         "Without -m it uses the model in the 'models' folder (or asks which one).\n"
                         "A request naming another model in the 'models' folder (\"model\": \"Qwen3.5-2B-Q8_0\" or\n"
@@ -2077,7 +2077,7 @@ int cmd_serve(int argc, char** argv, bool web) {
                         web ? "web" : "serve", web ? "no-open" : "open");
             return 0;
         } else {
-            std::fprintf(stderr, "Unknown option '%s' (see: ramyainfer %s --help)\n", a.c_str(), web ? "web" : "serve");
+            std::fprintf(stderr, "Unknown option '%s' (see: raminfer %s --help)\n", a.c_str(), web ? "web" : "serve");
             return 1;
         }
     }
@@ -2091,7 +2091,7 @@ int cmd_serve(int argc, char** argv, bool web) {
         MultiByteToWideChar(CP_UTF8, 0, model_path.data(), static_cast<int>(model_path.size()), w.data(), n);
         o.model_path = w;
     }
-    if (o.model_id == "ramyainfer") {
+    if (o.model_id == "raminfer") {
         const size_t slash = model_path.find_last_of("/\\");
         o.model_id = (slash == std::string::npos) ? model_path : model_path.substr(slash + 1);
         for (const char* ext : {".packed", ".gguf"})

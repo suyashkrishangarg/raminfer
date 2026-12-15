@@ -684,7 +684,7 @@ bool test_synthetic_looped_adapter() {
 
 // Golden greedy outputs captured from the PrismML llama.cpp fork CPU build (tools/prism_cpu, b12232 f70247610):
 //   llama-completion.exe -m Ternary-Bonsai-2.5-27B-PQ2_0-mtp.gguf -p <prompt> -n <N> --temp 0 -t 4 -dev none -no-cnv
-// (text after "</think>\n\n", ANSI colour codes stripped). ramyainfer must reproduce them exactly, spec OFF and ON.
+// (text after "</think>\n\n", ANSI colour codes stripped). raminfer must reproduce them exactly, spec OFF and ON.
 struct BonsaiGolden { const char* question; size_t n; const char* text; };
 const BonsaiGolden kBonsaiGolden[] = {
     {"Explain in three sentences why the sky is blue.", 64, R"GOLD(Sunlight contains all colors of the visible spectrum, but when it enters Earth's atmosphere, it interacts with gas molecules. These molecules scatter shorter wavelengths of light, such as blue and violet, much more effectively than longer wavelengths like red and orange. Although violet light is scattered even more, our eyes are more sensitive to blue)GOLD"},

@@ -11,7 +11,7 @@ namespace winfer {
 
 struct ServeOptions {
     std::wstring  model_path;
-    std::string   model_id = "ramyainfer";
+    std::string   model_id = "raminfer";
     std::string   host = "127.0.0.1";
     uint16_t      port = 8080;
     uint32_t      max_context = 4096;

@@ -164,7 +164,7 @@ int cmd_pack(int argc, char** argv) {
         else pos.push_back(a);
     }
     if (pos.empty()) {
-        std::fprintf(stderr, "Usage: ramyainfer pack [--inplace] <model.gguf> [out.packed]\n");
+        std::fprintf(stderr, "Usage: raminfer pack [--inplace] <model.gguf> [out.packed]\n");
         return 1;
     }
     std::wstring src = utf8_to_wide(pos[0]);
@@ -188,7 +188,7 @@ int cmd_pack(int argc, char** argv) {
 
 int cmd_unpack(int argc, char** argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "Usage: ramyainfer unpack <model.packed> <out.gguf>\n");
+        std::fprintf(stderr, "Usage: raminfer unpack <model.packed> <out.gguf>\n");
         return 1;
     }
     std::wstring src = utf8_to_wide(argv[2]);
@@ -402,7 +402,7 @@ int cmd_run(int argc, char** argv) {
         else if ((a == "--draft" || a == "-md") && i + 1 < argc) draft_path = argv[++i];
     }
     if (model_path.empty()) {
-        std::fprintf(stderr, "Usage: ramyainfer run -m <model.packed|gguf> [-p prompt] [-n max_tok] [-t threads] [--ctx 4096] [--isa auto|avx_vnni|avx2] [--mem-mode auto|ram|hybrid|stream] [--gpu auto|cuda|vk|off] [--moe-cache-mb N] [--moe-spec] [--speculate] [--draft MODEL] [--no-mtp] [--temp T --top-k K --top-p P --min-p M --seed S] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--profile]\n"
+        std::fprintf(stderr, "Usage: raminfer run -m <model.packed|gguf> [-p prompt] [-n max_tok] [-t threads] [--ctx 4096] [--isa auto|avx_vnni|avx2] [--mem-mode auto|ram|hybrid|stream] [--gpu auto|cuda|vk|off] [--moe-cache-mb N] [--moe-spec] [--speculate] [--draft MODEL] [--no-mtp] [--temp T --top-k K --top-p P --min-p M --seed S] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--profile]\n"
                      "Structured output: --grammar GBNF | --grammar-file F | --json-schema JSON | --json-schema-file F\n"
                      "Repetition control:\n%s", kSamplingFlagsHelp);
         return 1;
@@ -628,7 +628,7 @@ int run_qwen35_bench(const std::wstring& wpath, int n_prompt, int n_gen, int rep
     auto lr = model.load(wpath, rcfg);
     if (!lr) { std::fprintf(stderr, "Load failed: %s\n", lr.error().message.c_str()); return 1; }
     const auto& ls = model.load_stats();
-    std::printf("ramyainfer bench | arch=%s | mode=%s | pin=%u/%u | isa=%s | threads=%u | gpu=%s | load=%.1f ms (io=%.1f ms)\n",
+    std::printf("raminfer bench | arch=%s | mode=%s | pin=%u/%u | isa=%s | threads=%u | gpu=%s | load=%.1f ms (io=%.1f ms)\n",
                 !model.config().arch.empty() ? model.config().arch.c_str()
                 : (model.config().moe ? "qwen3moe" : (model.config().full_attn_interval == 1 ? "qwen3" : "qwen35")),
                 ls.active_mem_mode.c_str(), ls.pinned_layers, model.config().n_layer,
@@ -763,7 +763,7 @@ int cmd_bench(int argc, char** argv) {
         else if (a == "--profile") profile = true;
     }
     if (model_path.empty()) {
-        std::fprintf(stderr, "Usage: ramyainfer bench -m <model.packed|gguf> [-p 512] [-n 128] [-r 3] [-d 0] [-t 0] [--ctx 4096] [--isa auto|avx_vnni|avx2] [--mem-mode auto|ram|hybrid|stream] [--gpu auto|cuda|vk|off] [--moe-cache-mb N] [--moe-spec] [--mtp] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--profile]\n");
+        std::fprintf(stderr, "Usage: raminfer bench -m <model.packed|gguf> [-p 512] [-n 128] [-r 3] [-d 0] [-t 0] [--ctx 4096] [--isa auto|avx_vnni|avx2] [--mem-mode auto|ram|hybrid|stream] [--gpu auto|cuda|vk|off] [--moe-cache-mb N] [--moe-spec] [--mtp] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--profile]\n");
         return 1;
     }
 
@@ -796,7 +796,7 @@ int cmd_bench(int argc, char** argv) {
         auto lr = model.load(wpath, rcfg);
         if (!lr) { std::fprintf(stderr, "Load failed: %s\n", lr.error().message.c_str()); return 1; }
         const auto& ls = model.load_stats();
-        std::printf("ramyainfer bench | arch=%s | mode=%s | phys=%u/%u | isa=%s | threads=%u | gpu=%s | load=%.1f ms (io=%.1f ms)\n",
+        std::printf("raminfer bench | arch=%s | mode=%s | phys=%u/%u | isa=%s | threads=%u | gpu=%s | load=%.1f ms (io=%.1f ms)\n",
                     model.config().arch.c_str(), ls.active_mem_mode.c_str(),
                     ls.n_phys_pinned, model.config().n_phys, isa_tier_name(model.jit().tier),
                     model.pool().num_threads(), ls.gpu_info.c_str(), ls.load_ms, ls.io_ms);
@@ -896,7 +896,7 @@ int cmd_bench(int argc, char** argv) {
     }
 
     const auto& ls = model.load_stats();
-    std::printf("ramyainfer bench | isa=%s | threads=%u | gpu=%s | load=%.1f ms (io=%.1f ms, repack=%.1f ms)\n",
+    std::printf("raminfer bench | isa=%s | threads=%u | gpu=%s | load=%.1f ms (io=%.1f ms, repack=%.1f ms)\n",
                 isa_tier_name(model.jit().tier), model.pool().num_threads(), ls.gpu_info.c_str(), ls.load_ms, ls.io_ms, ls.repack_ms);
 
     std::vector<int32_t> pp_toks(static_cast<size_t>(n_prompt));
@@ -1393,7 +1393,7 @@ int cmd_tokenize(int argc, char** argv) {
         else if ((a == "-p" || a == "--prompt") && i + 1 < argc) text = argv[++i];
     }
     if (model_path.empty()) {
-        std::fprintf(stderr, "Usage: ramyainfer tokenize -m <model.packed|gguf> -p \"text\"\n");
+        std::fprintf(stderr, "Usage: raminfer tokenize -m <model.packed|gguf> -p \"text\"\n");
         return 1;
     }
     const std::wstring w = utf8_to_wide(model_path);
@@ -1417,20 +1417,20 @@ int cmd_tokenize(int argc, char** argv) {
 
 void print_usage() {
     std::printf(
-        "ramyainfer - run AI language models on your own computer\n"
+        "raminfer - run AI language models on your own computer\n"
         "\n"
         "Everyday commands:\n"
-        "  ramyainfer pull                  list models you can download\n"
-        "  ramyainfer pull <name>           download one (example: ramyainfer pull qwen3.5-4b)\n"
-        "  ramyainfer pull <owner>/<repo>   any GGUF model on Hugging Face (example: unsloth/Qwen3.5-4B-GGUF:Q8_0)\n"
-        "  ramyainfer pull-mtp <model>      add the draft head of a Qwen3.5 model (4B+): faster, same answers\n"
-        "  ramyainfer pull-dflash <model>   add the DFlash drafter (Qwen3.5 4B/9B/27B): code ~2x faster, same answers\n"
-        "  ramyainfer login [token]         save a Hugging Face token, for private and gated models (logout: remove it)\n"
-        "  ramyainfer models                every model on this computer (add <file or folder> / remove <path>)\n"
-        "  ramyainfer chat                  chat in this window\n"
-        "  ramyainfer web                   chat in your web browser\n"
-        "  ramyainfer serve                 OpenAI-compatible server for other apps (http://127.0.0.1:8080/v1)\n"
-        "  (add --help after any of these for options, e.g. ramyainfer chat --help)\n"
+        "  raminfer pull                  list models you can download\n"
+        "  raminfer pull <name>           download one (example: raminfer pull qwen3.5-4b)\n"
+        "  raminfer pull <owner>/<repo>   any GGUF model on Hugging Face (example: unsloth/Qwen3.5-4B-GGUF:Q8_0)\n"
+        "  raminfer pull-mtp <model>      add the draft head of a Qwen3.5 model (4B+): faster, same answers\n"
+        "  raminfer pull-dflash <model>   add the DFlash drafter (Qwen3.5 4B/9B/27B): code ~2x faster, same answers\n"
+        "  raminfer login [token]         save a Hugging Face token, for private and gated models (logout: remove it)\n"
+        "  raminfer models                every model on this computer (add <file or folder> / remove <path>)\n"
+        "  raminfer chat                  chat in this window\n"
+        "  raminfer web                   chat in your web browser\n"
+        "  raminfer serve                 OpenAI-compatible server for other apps (http://127.0.0.1:8080/v1)\n"
+        "  (add --help after any of these for options, e.g. raminfer chat --help)\n"
         "\n"
         "Tools:\n"
         "  run -m <model> [-p prompt] [-n max_tok] [-t threads] [--ctx 4096] [--isa auto|avx_vnni|avx2] [--mem-mode auto|ram|hybrid|stream] [--gpu auto|cuda|vk|off] [--speculate] [--draft MODEL] [--no-mtp] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--profile]\n"
