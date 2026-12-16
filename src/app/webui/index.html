@@ -84,6 +84,9 @@ details.think div { white-space: pre-wrap; margin-top: 6px; }
 #send, #stop { border: 0; border-radius: 10px; padding: 8px 16px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
 #stop { background: var(--danger); color: #fff; display: none; }
 #send:disabled { opacity: .5; cursor: default; }
+#mic { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; background: var(--panel); }
+#mic.recording { background: var(--danger); border-color: var(--danger); color: #fff; }
+#mic:disabled { opacity: .5; cursor: default; }
 #opts { display: flex; gap: 14px; align-items: center; font-size: 14px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
 #opts label { display: flex; gap: 6px; align-items: center; }
 #opts select { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px; }
@@ -121,6 +124,7 @@ dialog .row button.primary { background: var(--accent); color: var(--accent-text
   <div id="bottom"><div class="wrap">
     <form id="form" autocomplete="off">
       <textarea id="input" rows="1" placeholder="Type a message… (Enter to send, Shift+Enter for a new line)" aria-label="Message"></textarea>
+      <button id="mic" type="button" title="Speak instead of typing (recorded here, transcribed on your computer)">Speak</button>
       <button id="send" type="submit">Send</button>
       <button id="stop" type="button">Stop</button>
     </form>
@@ -462,6 +466,78 @@ $("input").addEventListener("keydown", (e) => {
 });
 function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + "px"; }
 $("input").addEventListener("input", autosize);
+
+// ---------- Speak instead of typing ----------
+// Record raw PCM in the browser and post a 16-bit WAV, so voice input works without ffmpeg installed.
+let recorder = null;
+function wavBlob(chunks, rate) {
+  let n = 0;
+  for (const c of chunks) n += c.length;
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, n * 2, true);
+  let o = 44;
+  for (const c of chunks) for (let i = 0; i < c.length; i++) {
+    const s = Math.max(-1, Math.min(1, c[i]));
+    v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); o += 2;
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+async function startRecording() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioContext) {
+    $("status").textContent = "This browser cannot record sound."; return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true } });
+    const ctx = new AudioContext();
+    await ctx.resume();
+    const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    const chunks = [];
+    proc.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    recorder = { stream, ctx, src, proc, mute, chunks };
+    $("mic").classList.add("recording");
+    $("status").textContent = "Recording\u2026 click Speak again to stop.";
+  } catch (e) {
+    $("status").textContent = "Microphone unavailable: " + e.message;
+  }
+}
+async function stopRecording() {
+  const r = recorder;
+  if (!r) return;
+  recorder = null;
+  $("mic").classList.remove("recording");
+  try { r.proc.disconnect(); r.src.disconnect(); r.mute.disconnect(); } catch (e) { /* already gone */ }
+  r.stream.getTracks().forEach((t) => t.stop());
+  const blob = wavBlob(r.chunks, r.ctx.sampleRate);
+  r.ctx.close();
+  if (blob.size <= 44) { $("status").textContent = "Nothing was recorded."; return; }
+  $("mic").disabled = true;
+  $("status").textContent = "Transcribing\u2026";
+  try {
+    const fd = new FormData();
+    fd.append("file", blob, "speech.wav");
+    const res = await fetch("/v1/audio/transcriptions", { method: "POST", body: fd });
+    let j = {};
+    try { j = await res.json(); } catch (e) { /* not JSON */ }
+    if (!res.ok) throw new Error((j.error && j.error.message) || ("server error " + res.status));
+    const text = (j.text || "").trim();
+    if (text) {
+      const inp = $("input");
+      inp.value = inp.value.trim() ? inp.value.replace(/\s*$/, " ") + text : text;
+      autosize(); inp.focus();
+      $("status").textContent = "";
+    } else $("status").textContent = "No speech heard.";
+  } catch (e) {
+    $("status").textContent = "Transcription failed: " + e.message;
+  } finally { $("mic").disabled = false; }
+}
+$("mic").onclick = () => { if (recorder) stopRecording(); else startRecording(); };
+
 $("newchat").onclick = () => { if (!controller) { current = null; render(); $("input").focus(); $("side").classList.remove("open"); } };
 $("menu").onclick = () => $("side").classList.toggle("open");
 

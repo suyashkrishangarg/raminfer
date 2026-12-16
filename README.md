@@ -50,10 +50,10 @@ Decode on MoE models larger than RAM depends on expert reads from the SSD and va
 | **Qwen3.5-0.8B** (long context) | `qwen35` / Q4_K_M | `pp512` / `tg32` `@ d4096` | **315–354** / **49.34 t/s** | 220–233 / 40.46 t/s | **+35–50% / +22%** |
 | **Qwen3-8B** (long context) | `qwen3` / Q4_K_M | `pp512` / `tg32` `@ d2048` | **28.83–32.21** / **6.24–7.37 t/s** | 23.28–25.31 / 5.51–5.56 t/s | **+14–38% / +13–33%** |
 
-- **Quality & Correctness Gates (7/7 test binaries passed):** Bonsai 27B (`PQ2_0` and `PTQ1_0`), `Qwen3-8B-Q4_K_M`, `Qwen3.5-0.8B-Q8_0`, `Qwen3-0.6B-Q8_0`, and `Inkling-2-Mini` (`24/24` tok) greedy outputs match reference engines, and Vulkan `--gpu vk` is 20/20 token-identical to CPU `--gpu off`.
+- **Quality & Correctness Gates:** Bonsai 27B (`PQ2_0` and `PTQ1_0`), `Qwen3-8B-Q4_K_M`, `Qwen3.5-0.8B-Q8_0`, `Qwen3-0.6B-Q8_0`, and `Inkling-2-Mini` (`24/24` tok) greedy outputs match reference engines, and Vulkan `--gpu vk` is 20/20 token-identical to CPU `--gpu off`. All 11 test binaries pass on 2026-12-16 (see [progress.md](progress.md)); CUDA device paths still skip on machines without an NVIDIA GPU.
 - **Inkling-2-Mini fix (2026-12-03):** prompts that sent 6 or more tokens to one expert in a prefill batch (most chat prompts) gave garbage because the 6-token NVFP4 kernel tile overwrote two constant registers. Fixed and covered by a test that now fails on any mismatch; a 22-token prompt's 48-token greedy continuation is byte-identical to llama.cpp, and batched prefill equals token-by-token decode. Earlier parity checks used a 5-token prompt and missed it (details in [progress.md](progress.md)).
 - **Supported Formats:** `Q8_0`, `Q4_0`, `PQ2_0`, `PTQ1_0`, `Q4_K`, `Q5_K`, `Q6_K`, `NVFP4`, `F32`/`BF16`.
-- **Supported Architectures:** `qwen3`, `qwen35` (Gated DeltaNet hybrid, MTP, Prism Hadamard, tied/untied heads), `qwen3moe`, `qwen35moe`, `inkling2`, `inkling2_loop`.
+- **Supported Architectures:** `qwen3`, `qwen35` (Gated DeltaNet hybrid, MTP, Prism Hadamard, tied/untied heads), `qwen3moe`, `qwen35moe`, `inkling2`, `inkling2_loop`, `nanbeige`, `qwen4exp` (QSA sparse attention), `qwen3vl` (Qwen3-ASR's decoder).
 - **Chat, web UI and OpenAI server for every supported model (incl. Inkling 2 Mini):** `chat` (terminal), `web` (llama.cpp's prebuilt chat UI, MIT, embedded; our small page at `/lite`), `serve` (`/v1/chat/completions` and `/v1/completions` with streaming, `stop`, sampling, `reasoning_content`, live `timings`, skip-reasoning control, prompt-prefix reuse; llama-server-style `/props`, `/slots`, `/tokenize`, `/detokenize`, `/health`, `/v1/models`), plus Ollama's `/api/chat`, `/api/generate`, `/api/tags`, `/api/show` so Ollama apps work unchanged.
 - **Persistent prompt cache (`--prompt-cache DIR`):** a long prompt is read once; later prompts that start the same way, also after a restart, resume from disk. Same output; first word 70–125x sooner for a new question about a 2,700-token document.
 - **JSON output and repetition control:** JSON Schema / `json_object` / GBNF grammars force valid structured output (also with thinking on); repeat, presence and frequency penalties and DRY; OpenAI-style `logprobs` with up to 20 alternatives per token. All keep speculative decoding lossless.
@@ -65,6 +65,7 @@ Decode on MoE models larger than RAM depends on expert reads from the SSD and va
 - **Save and resume conversations (every model, Inkling 2 included):** `/save` and `/load` in `chat`, llama-server's `POST /slots/0?action=save|restore|erase` on the server; restored conversations continue without re-reading. Multi-turn chats on Qwen3.5-family hybrids re-use the cached conversation even though the template re-writes the last answer (DeltaNet state snapshot).
 - **Model switching without restart:** a request naming another model in `models` (file name, `pull` name or Ollama `name:latest`) loads it in place of the current one; `/v1/models` and `/api/tags` list them all.
 - **Pictures (vision):** Qwen3.5 models answer questions about images with their Qwen3-VL projector (`mmproj`): `/image` in `chat`, the attach button in `web`, OpenAI `image_url` parts and Ollama `images` on the server. Our CPU vision encoder is faster than llama.cpp's (448x320 picture: 355 vs 475 ms; 768x768: 2.07 vs 2.53 s on 0.8B's projector); follow-up questions reuse the cache, and different pictures never share cache entries.
+- **Speech to text (Qwen3-ASR):** `raminfer pull qwen3-asr` (0.8 GB, model + audio encoder) adds `raminfer transcribe <audio>` and OpenAI `/v1/audio/transcriptions` (plus whisper.cpp's `/inference`): 30 languages with automatic detection, WAV directly or any format through ffmpeg, and 40-60 s segmentation for long recordings. Measured on the i5-13420H: 7.9 s of English in 0.99 s, about 8x real time. The `/lite` web page has a **Speak** button that records in the browser and transcribes on your computer.
 - **Pull any model:** `raminfer pull <owner>/<repo>[:QUANT]` downloads any GGUF from Hugging Face (resumable), plus its vision file. Private and gated repositories work after `raminfer login` (or `HF_TOKEN`, or the Hugging Face CLI's saved token); the token goes only to huggingface.co and never appears on a command line.
 - **Models window in the web page:** every model on the computer, live Hugging Face search with a fits-in-memory bar per file, downloads with progress/resume, and Hugging Face sign-in (your private models appear in the search).
 - **Longer conversations in less memory:** `--cache-type q8_0` / `q4_0` stores the conversation memory (KV cache) in 8 or 4 bits: about 56% / 31% of the memory, same speed, answers checked on a multi-turn memory test.
@@ -147,6 +148,10 @@ cmd /c "call `"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC
 .\build\raminfer.exe pull qwen3.5-0.8b
 .\build\raminfer.exe chat
 .\build\raminfer.exe web
+
+# Speech to text (Qwen3-ASR, 0.8 GB; WAV, or any format when ffmpeg is installed)
+.\build\raminfer.exe pull qwen3-asr
+.\build\raminfer.exe transcribe .\recording.wav
 
 # Optional: pre-pack a GGUF into .packed (also auto-created if you pass .gguf directly to run/bench)
 .\build\raminfer.exe pack models\Qwen3.5-0.8B-Q8_0.gguf

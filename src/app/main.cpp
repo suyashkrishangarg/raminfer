@@ -14,6 +14,7 @@
 #include "app/chat_cli.hpp"
 #include "app/model_store.hpp"
 #include "app/server.hpp"
+#include "app/speech.hpp"
 #include "tokenizer/tokenizer.hpp"
 #include "win32_io/io_engine.hpp"
 #include "gpu_cuda/cuda_backend.hpp"
@@ -26,6 +27,7 @@
 #include <immintrin.h>
 #include <xbyak.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -277,7 +279,8 @@ bool is_inkling2_arch(const std::string& arch) {
 // qwen35 always runs on Qwen35Model. Dense qwen3 uses the Q8_0-specialised Qwen3Model unless its
 // weights are another format (e.g. Q4_K_M) or --generic is given, then the general Qwen35Model.
 bool use_generic_engine(const std::wstring& path, const std::string& arch, bool force_generic) {
-    if (arch == "qwen35" || arch == "qwen3moe" || arch == "qwen35moe" || arch == "nanbeige" || arch == "qwen4exp") return true;
+    if (arch == "qwen35" || arch == "qwen3moe" || arch == "qwen35moe" || arch == "nanbeige" || arch == "qwen4exp" ||
+        arch == "qwen3vl") return true; // qwen3vl: Qwen3-ASR's decoder
     if (arch != "qwen3") return false;
     if (force_generic) return true;
     uint32_t t = static_cast<uint32_t>(GGMLType::Q8_0);
@@ -1385,6 +1388,61 @@ int cmd_bench_hw(int argc, char** argv) {
 }
 
 // Prints the token ids of a text (like llama-tokenize), for checking chat templates and special tokens.
+int cmd_transcribe(int argc, char** argv) {
+    std::string model, mmproj, language, context;
+    uint32_t threads = 0;
+    bool stats = true;
+    std::vector<std::string> files;
+    for (int i = 2; i < argc; ++i) {
+        const std::string a = argv[i];
+        if ((a == "-m" || a == "--model") && i + 1 < argc) model = argv[++i];
+        else if (a == "--mmproj" && i + 1 < argc) mmproj = argv[++i];
+        else if ((a == "-l" || a == "--language") && i + 1 < argc) language = argv[++i];
+        else if (a == "--context" && i + 1 < argc) context = argv[++i];
+        else if ((a == "-t" || a == "--threads") && i + 1 < argc) threads = static_cast<uint32_t>(std::atoi(argv[++i]));
+        else if (a == "--no-stats") stats = false;
+        else if (a == "-h" || a == "--help") files.clear(), i = argc, model = "?";
+        else files.push_back(a);
+    }
+    if (files.empty() || model == "?") {
+        std::fprintf(stderr, "Usage: raminfer transcribe [-m Qwen3-ASR-model.gguf] [--mmproj FILE] [-l language] [--context \"names, terms\"] [-t threads] <audio file> ...\n"
+                             "Audio: WAV, or any format when ffmpeg is installed. Without -m it uses a Qwen3-ASR model in models\\audio\n"
+                             "(get one with: raminfer pull qwen3-asr).\n");
+        return 1;
+    }
+    const std::wstring wmodel = model.empty() ? SpeechRecognizer::find_default_model() : utf8_to_wide(model);
+    if (wmodel.empty()) {
+        std::fprintf(stderr, "No speech model found. Download one with: raminfer pull qwen3-asr\n");
+        return 1;
+    }
+    SpeechRecognizer asr;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (auto r = asr.load(wmodel, mmproj.empty() ? std::wstring() : utf8_to_wide(mmproj), threads); !r) {
+        std::fprintf(stderr, "Load failed: %s\n", r.error().message.c_str());
+        return 1;
+    }
+    const double load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (stats) std::fprintf(stderr, "[asr] %s loaded in %.0f ms\n", std::filesystem::path(wmodel).filename().string().c_str(), load_ms);
+    int rc = 0;
+    for (const std::string& f : files) {
+        auto clip = load_audio_file(utf8_to_wide(f));
+        if (!clip) { std::fprintf(stderr, "%s: %s\n", f.c_str(), clip.error().message.c_str()); rc = 1; continue; }
+        auto r = asr.transcribe(*clip, language, context);
+        if (!r) { std::fprintf(stderr, "%s: %s\n", f.c_str(), r.error().message.c_str()); rc = 1; continue; }
+        if (files.size() > 1) std::printf("%s: ", f.c_str());
+        std::printf("%s\n", r->text.c_str());
+        std::fflush(stdout);
+        if (stats)
+            std::fprintf(stderr, "[asr] %.1f s of audio (%s) in %.0f ms = %.0fx real time | mel %.0f ms, conv %.0f ms, encoder %.0f ms (%zu tokens), prefill %.0f ms, decode %.0f ms (%zu tokens, %.1f t/s)%s\n",
+                         r->audio_seconds, r->language.empty() ? "?" : r->language.c_str(), r->total_ms,
+                         r->audio_seconds * 1000.0 / (std::max)(1.0, r->total_ms), r->mel_ms, r->conv_ms, r->encode_ms,
+                         r->audio_tokens, r->prefill_ms, r->decode_ms, r->text_tokens,
+                         r->decode_ms > 0 ? (r->text_tokens * 1000.0 / r->decode_ms) : 0.0,
+                         r->segments > 1 ? (", " + std::to_string(r->segments) + " segments").c_str() : "");
+    }
+    return rc;
+}
+
 int cmd_tokenize(int argc, char** argv) {
     std::string model_path, text;
     for (int i = 2; i < argc; ++i) {
@@ -1427,6 +1485,7 @@ void print_usage() {
         "  raminfer pull-dflash <model>   add the DFlash drafter (Qwen3.5 4B/9B/27B): code ~2x faster, same answers\n"
         "  raminfer login [token]         save a Hugging Face token, for private and gated models (logout: remove it)\n"
         "  raminfer models                every model on this computer (add <file or folder> / remove <path>)\n"
+        "  raminfer transcribe <audio>    speech to text (Qwen3-ASR; wav, or any format with ffmpeg)\n"
         "  raminfer chat                  chat in this window\n"
         "  raminfer web                   chat in your web browser\n"
         "  raminfer serve                 OpenAI-compatible server for other apps (http://127.0.0.1:8080/v1)\n"
@@ -1510,6 +1569,7 @@ int main(int argc, char** argv) {
     if (cmd == "pull" || cmd == "download") return cmd_pull(argc, argv);
     if (cmd == "pull-mtp") return cmd_pull_mtp(argc, argv);
     if (cmd == "pull-dflash") return cmd_pull_dflash(argc, argv);
+    if (cmd == "transcribe") return cmd_transcribe(argc, argv);
     if (cmd == "models") return cmd_models(argc, argv);
     if (cmd == "login") return cmd_login(argc, argv);
     if (cmd == "logout") return cmd_logout();

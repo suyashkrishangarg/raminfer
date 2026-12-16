@@ -13,11 +13,7 @@ inline const wchar_t* model_file(const wchar_t* name) {
         for (const char* p = env; *p; ++p) dir.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*p)));
         if (dir.back() != L'/' && dir.back() != L'\\') dir.push_back(L'/');
     } else {
-#ifdef _WIN32
-        dir = L"C:\\Users\\suyash\\Downloads\\raminfer\\models\\";
-#else
-        dir = L"models/";
-#endif
+        dir = L"models/"; // run tests from the repository root, or set RI_MODELS_DIR
     }
     keep.push_back(dir + name);
     return keep.back().c_str();

@@ -72,7 +72,7 @@ The answer appears word by word. Then type your next message.
 5. Keep the black window open while you chat. When you are done, close the browser tab and the black window.
 
 The page is only reachable from your own computer. Your chats are saved in your browser, not sent anywhere.
-Pictures work (see the next section); voice does not yet.
+Pictures and speech-to-text work (see the next two sections). The **Speak** button is on the simpler `/lite` page.
 A simpler page is at `http://127.0.0.1:8080/lite`.
 
 ## Show the model a picture
@@ -103,6 +103,32 @@ Good to know:
   are scaled down to 768 x 768 pixels first, which takes about 2 seconds).
 - Small models describe pictures well but miss fine details; Qwen3.5-4B and 9B read text and count objects better.
 - A conversation with a picture cannot be saved with `/save` yet.
+
+## Turn speech into text
+
+`raminfer pull qwen3-asr` downloads a 0.6B speech model and its audio encoder (about 1 GB) into `models\audio`.
+Then name a recording:
+
+```
+> raminfer transcribe C:\Users\me\Music\meeting.wav
+Hello, this is a test of the speech recognition engine. ...
+```
+
+- WAV files work directly (8/16/24/32-bit or float). MP3, M4A, OGG, FLAC and WebM work when `ffmpeg` is installed.
+- Without `-m` it uses the speech model in `models\audio`. `-m` names another Qwen3-ASR model.
+- Without `-l` the model detects the language and prints it. `-l en` (or `English`, `Hindi`, ...) forces one.
+- `--context "names, unusual terms"` tells the model what to expect.
+- Long recordings are cut at quiet points every 40-60 seconds and transcribed piece by piece.
+- Several files can be named at once. `-t` sets the CPU thread count.
+- Measured on this laptop: 7.9 seconds of English in 0.99 seconds, about 8x faster than real time, on the CPU.
+
+**In the browser:** start `raminfer web`, open `http://127.0.0.1:8080/lite` and click **Speak**. The page records
+raw sound, sends it to your own computer, and puts the transcript in the message box. Click **Speak** again to stop.
+The full chat page at `/` is llama.cpp's UI and its microphone is not connected.
+
+**From another program:** `POST /v1/audio/transcriptions` with multipart form fields `file`, `language`, `prompt`
+and `response_format` (`json`, `text` or `verbose_json`); whisper.cpp clients can use `POST /inference`. `serve
+--asr off` turns the endpoint off, and `--asr <path>` names a specific model.
 
 ## Choosing a model
 

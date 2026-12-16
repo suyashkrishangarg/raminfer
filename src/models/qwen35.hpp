@@ -308,6 +308,7 @@ public:
         uint32_t gw = 0, gh = 0;   // embedding grid (columns x rows); n = gw * gh positions
         std::vector<float> embd;   // gw * gh * n_embd
         uint64_t hash = 0;         // identifies the image, so a later prompt with the same image reuses the cache
+        bool audio = false;        // audio (gh = 1): <|audio_pad|> tokens with plain sequential positions
     };
     Result<void> set_images(std::vector<ImageSpan> spans);
     // The prompt as the cache records it: image positions carry ids derived from the image (see set_images), so a
@@ -549,6 +550,7 @@ private:
     bool multi_ = false; // the layers run rows of different sequences (decode_batch)
     static bool rope_position_in(const std::vector<ImageSpan>& images, size_t slot, uint32_t& t, uint32_t& h, uint32_t& w);
     int32_t image_pad_id_ = -1;      // <|image_pad|>
+    int32_t audio_pad_id_ = -1;      // <|audio_pad|>
     // Rotary position(s) of cache slot `slot`: false = text (one position in t), true = image (t, h, w).
     bool rope_position(size_t slot, uint32_t& t, uint32_t& h, uint32_t& w) const;
     Qwen35Model* draft_ = nullptr;

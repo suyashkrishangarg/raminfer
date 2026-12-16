@@ -41,6 +41,7 @@ jobs:
         run: |
           build\test_slice3_kernels.exe || exit /b 1
           build\test_inkling2.exe || exit /b 1
+          build\test_asr.exe || exit /b 1
       - uses: actions/cache@v4
         with:
           path: models
@@ -103,6 +104,7 @@ jobs:
         run: |
           ./build/test_slice3_kernels
           ./build/test_inkling2
+          ./build/test_asr
       - uses: actions/cache@v4
         with:
           path: models

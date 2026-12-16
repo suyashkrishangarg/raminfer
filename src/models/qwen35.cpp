@@ -646,7 +646,11 @@ Result<void> Qwen35Model::load(const std::wstring& model_path, const Qwen35RunCo
     if (!gf_r) return gf_r.error();
     const GGUFFile& gf = *gf_r;
 
-    const std::string arch = gf.get_str("general.architecture").value_or("");
+    const std::string kv_arch = gf.get_str("general.architecture").value_or("");
+    // Qwen3-VL text stacks without deepstack layers (Qwen3-ASR's decoder) are dense Qwen3 with multi-axis rotary
+    // positions; audio and text use equal (t, h, w) positions, which is plain rotary.
+    const bool vl_text = kv_arch == "qwen3vl" && gf.get_u64("qwen3vl.n_deepstack_layers").value_or(0) == 0;
+    const std::string arch = vl_text ? std::string("qwen3") : kv_arch;
     if (arch != "qwen35" && arch != "qwen3" && arch != "qwen3moe" && arch != "qwen35moe" && arch != "nanbeige" &&
         arch != "qwen4exp") {
         return fail("Expected general.architecture=qwen35|qwen35moe|qwen3moe|qwen3|nanbeige|qwen4exp, got '" + arch + "'");
@@ -658,7 +662,7 @@ Result<void> Qwen35Model::load(const std::wstring& model_path, const Qwen35RunCo
     cfg_.vocab_size         = static_cast<uint32_t>(tokenizer_.vocab_size());
     const bool nanbeige = (arch == "nanbeige");
     const bool dense = (arch == "qwen3" || arch == "qwen3moe" || nanbeige);
-    auto ak = [&](const char* key) { return arch + "." + key; };
+    auto ak = [&](const char* key) { return kv_arch + "." + key; };
     const bool qwen4 = (arch == "qwen4exp");
     cfg_.moe                  = (arch == "qwen3moe" || arch == "qwen35moe" || qwen4);
     cfg_.n_expert             = static_cast<uint32_t>(gf.get_u64(ak("expert_count")).value_or(0));
@@ -2028,12 +2032,19 @@ Result<void> Qwen35Model::set_images(std::vector<ImageSpan> spans) {
             return fail("bad image span");
         end = s.pos + size_t(s.gw) * s.gh;
     }
-    if (!spans.empty() && !supports_images()) return fail("this model has no multi-axis rotary positions for images");
-    if (!spans.empty() && cuda_active()) return fail("images are not supported while a CUDA GPU holds the model (use --gpu off or vk)");
-    if (!spans.empty() && image_pad_id_ < 0) {
+    bool any_image = false, any_audio = false;
+    for (const ImageSpan& s : spans) (s.audio ? any_audio : any_image) = true;
+    if (any_image && !supports_images()) return fail("this model has no multi-axis rotary positions for images");
+    if (!spans.empty() && cuda_active()) return fail("images and audio are not supported while a CUDA GPU holds the model (use --gpu off or vk)");
+    if (any_image && image_pad_id_ < 0) {
         const std::vector<int32_t> pad = tokenizer_.encode("<|image_pad|>", true);
         if (pad.size() != 1) return fail("this model's vocabulary has no <|image_pad|> token");
         image_pad_id_ = pad[0];
+    }
+    if (any_audio && audio_pad_id_ < 0) {
+        const std::vector<int32_t> pad = tokenizer_.encode("<|audio_pad|>", true);
+        if (pad.size() != 1) return fail("this model's vocabulary has no <|audio_pad|> token");
+        audio_pad_id_ = pad[0];
     }
     images_ = std::move(spans);
     return {};
@@ -2047,6 +2058,7 @@ bool Qwen35Model::rope_position_in(const std::vector<ImageSpan>& images, size_t 
     // Each image of gw x gh positions advances the rotary position by max(gw, gh) instead of gw * gh.
     size_t shift = 0;
     for (const ImageSpan& s : images) {
+        if (s.audio) continue; // audio takes the next positions in order, like text
         const size_t n = size_t(s.gw) * s.gh;
         if (slot < s.pos) break;
         if (slot < s.pos + n) {
@@ -4033,7 +4045,7 @@ Result<void> Qwen35Model::eval_tokens(const int32_t* tokens, size_t n_tokens, ui
     std::vector<int32_t> img_tok;
     if (!images_.empty()) {
         img_tok.assign(tokens, tokens + n_tokens);
-        for (int32_t& t : img_tok) if (t < 0) t = image_pad_id_;
+        for (int32_t& t : img_tok) if (t < 0) t = image_pad_id_ >= 0 ? image_pad_id_ : audio_pad_id_;
         tokens = img_tok.data();
     }
     if (active_sampler_) for (size_t i = 0; i < n_tokens; ++i) active_sampler_->note(pos0 + i, tokens[i]);
@@ -4989,7 +5001,7 @@ Result<size_t> Qwen35Model::prefill(const std::vector<int32_t>& ids) {
         const size_t n = size_t(s.gw) * s.gh;
         if (s.pos + n > ids.size()) return fail("image span past the end of the prompt");
         for (size_t i = 0; i < n; ++i)
-            if (ids[s.pos + i] != image_pad_id_) return fail("image span does not cover image-pad tokens");
+            if (ids[s.pos + i] != (s.audio ? audio_pad_id_ : image_pad_id_)) return fail("image span does not cover image-pad tokens");
     }
     return prefill_prompt(cache_view(ids), false, nullptr);
 }
@@ -5259,7 +5271,7 @@ Result<Qwen35GenStats> Qwen35Model::generate(const std::vector<int32_t>& prompt_
             const size_t n = size_t(s.gw) * s.gh;
             if (s.pos + n > prompt_ids.size()) return fail("image span past the end of the prompt");
             for (size_t i = 0; i < n; ++i)
-                if (prompt_ids[s.pos + i] != image_pad_id_) return fail("image span does not cover image-pad tokens");
+                if (prompt_ids[s.pos + i] != (s.audio ? audio_pad_id_ : image_pad_id_)) return fail("image span does not cover image-pad tokens");
         }
         cache_ids = cache_view(prompt_ids);
         speculate = false; // drafts cannot see the image

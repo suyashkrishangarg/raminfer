@@ -27,6 +27,7 @@
 #include "app/api_compat.hpp"
 #include "app/engine.hpp"
 #include "app/model_store.hpp"
+#include "app/speech.hpp"
 #include "app/ui_assets.hpp"
 #include "core/json_min.hpp"
 #include "core/grammar.hpp"
@@ -108,6 +109,7 @@ struct HttpRequest {
     bool accept_gzip = false;
     std::string if_none_match;
     std::string host, origin, fetch_site; // for same_origin()
+    std::string content_type;
 };
 
 bool read_request(SOCKET s, HttpRequest& req) {
@@ -144,6 +146,7 @@ bool read_request(SOCKET s, HttpRequest& req) {
             else if (key == "host") req.host = val;
             else if (key == "origin") req.origin = val;
             else if (key == "sec-fetch-site") req.fetch_site = val;
+            else if (key == "content-type") req.content_type = val;
         }
         pos = next;
     }
@@ -338,6 +341,12 @@ struct ServerState {
     std::mutex responses_mu;
     std::map<std::string, JsonArray> responses;
     std::deque<std::string> response_order;
+    // Speech to text (/v1/audio/transcriptions): loaded on the first request, separate from the chat model.
+    std::string asr_option = "auto";
+    std::mutex asr_mu;
+    std::unique_ptr<SpeechRecognizer> asr;
+    std::string asr_error;
+    uint32_t threads = 0;
 };
 
 // Text that closes a thinking block, as the model itself would write it.
@@ -1254,6 +1263,156 @@ void handle_generate(SOCKET s, ServerState& st, const JsonValue& body, bool chat
 // Embeddings: OpenAI /v1/embeddings ("input": text, list of texts, token ids or lists of them; "encoding_format":
 // "float" or "base64"), llama-server /embedding ("content"), Ollama /api/embed ("input") and /api/embeddings
 // ("prompt"). Runs on the model thread.
+// multipart/form-data parts (RFC 7578): name, optional filename and content type, and the raw bytes.
+struct FormPart { std::string name, filename, type, data; };
+
+bool parse_multipart(const std::string& body, const std::string& content_type, std::vector<FormPart>& out) {
+    const size_t bp = content_type.find("boundary=");
+    if (content_type.find("multipart/form-data") == std::string::npos || bp == std::string::npos) return false;
+    std::string boundary = content_type.substr(bp + 9);
+    if (const size_t semi = boundary.find(';'); semi != std::string::npos) boundary.resize(semi);
+    if (boundary.size() >= 2 && boundary.front() == '"' && boundary.back() == '"') boundary = boundary.substr(1, boundary.size() - 2);
+    if (boundary.empty() || boundary.size() > 200) return false;
+    const std::string delim = "--" + boundary;
+    size_t pos = body.find(delim);
+    while (pos != std::string::npos) {
+        pos += delim.size();
+        if (body.compare(pos, 2, "--") == 0) return true; // closing delimiter
+        if (body.compare(pos, 2, "\r\n") != 0) return false;
+        pos += 2;
+        const size_t hdr_end = body.find("\r\n\r\n", pos);
+        if (hdr_end == std::string::npos) return false;
+        FormPart part;
+        const std::string hdrs = body.substr(pos, hdr_end - pos);
+        size_t l = 0;
+        while (l < hdrs.size()) {
+            size_t e = hdrs.find("\r\n", l);
+            if (e == std::string::npos) e = hdrs.size();
+            std::string line = hdrs.substr(l, e - l);
+            std::string low = line;
+            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            auto param = [&](const char* key) -> std::string {
+                const std::string k = std::string(key) + "=\"";
+                const size_t a = low.find(k);
+                if (a == std::string::npos) return {};
+                const size_t b = line.find('"', a + k.size());
+                return b == std::string::npos ? std::string() : line.substr(a + k.size(), b - a - k.size());
+            };
+            if (low.rfind("content-disposition:", 0) == 0) { part.name = param("name"); part.filename = param("filename"); }
+            else if (low.rfind("content-type:", 0) == 0) {
+                const size_t vb = line.find_first_not_of(' ', 13);
+                part.type = vb == std::string::npos ? std::string() : line.substr(vb);
+            }
+            l = e + 2;
+        }
+        const size_t data_from = hdr_end + 4;
+        const size_t next = body.find("\r\n" + delim, data_from);
+        if (next == std::string::npos) return false;
+        part.data = body.substr(data_from, next - data_from);
+        out.push_back(std::move(part));
+        pos = next + 2;
+    }
+    return false;
+}
+
+// The speech model, loaded on first use (--asr auto finds a Qwen3-ASR model in models\audio).
+SpeechRecognizer* speech_model(ServerState& st, std::string& err) {
+    std::lock_guard<std::mutex> lk(st.asr_mu);
+    if (st.asr) return st.asr.get();
+    if (!st.asr_error.empty()) { err = st.asr_error; return nullptr; }
+    if (st.asr_option == "off") { err = "speech to text is turned off (--asr off)"; return nullptr; }
+    const std::wstring path = st.asr_option == "auto" || st.asr_option.empty()
+                                  ? SpeechRecognizer::find_default_model()
+                                  : std::filesystem::path(std::u8string(st.asr_option.begin(), st.asr_option.end())).wstring();
+    if (path.empty()) { err = "no speech model: download one with `raminfer pull qwen3-asr`"; return nullptr; }
+    auto r = std::make_unique<SpeechRecognizer>();
+    std::fprintf(stderr, "Loading the speech model %s ...\n", std::filesystem::path(path).filename().string().c_str());
+    if (auto lr = r->load(path, {}, st.threads); !lr) {
+        st.asr_error = "the speech model did not load: " + lr.error().message;
+        err = st.asr_error;
+        return nullptr;
+    }
+    st.asr = std::move(r);
+    return st.asr.get();
+}
+
+// OpenAI /v1/audio/transcriptions (multipart: file, language, prompt, response_format json|text|verbose_json,
+// stream) and whisper.cpp's /inference (same form fields).
+void handle_transcription(SOCKET s, ServerState& st, const HttpRequest& req) {
+    std::vector<FormPart> parts;
+    if (!parse_multipart(req.body, req.content_type, parts)) {
+        send_error(s, 400, "Bad Request", "send the audio as multipart/form-data with a 'file' field");
+        return;
+    }
+    const FormPart* file = nullptr;
+    std::string language, prompt, format = "json";
+    bool stream = false;
+    for (const FormPart& p : parts) {
+        if (p.name == "file" || p.name == "audio") file = &p;
+        else if (p.name == "language") language = p.data;
+        else if (p.name == "prompt") prompt = p.data;
+        else if (p.name == "response_format") format = p.data;
+        else if (p.name == "stream") stream = p.data == "true" || p.data == "1";
+    }
+    if (!file || file->data.empty()) { send_error(s, 400, "Bad Request", "no 'file' field with audio"); return; }
+    if (format != "json" && format != "text" && format != "verbose_json") {
+        send_error(s, 400, "Bad Request", "response_format must be json, text or verbose_json");
+        return;
+    }
+    auto clip = decode_audio(reinterpret_cast<const uint8_t*>(file->data.data()), file->data.size());
+    if (!clip) { send_error(s, 400, "Bad Request", clip.error().message); return; }
+    std::string err;
+    SpeechRecognizer* asr = speech_model(st, err);
+    if (!asr) { send_error(s, 503, "Service Unavailable", err); return; }
+    ++st.busy;
+    struct Busy { std::atomic<int>& b; ~Busy() { --b; } } busy_guard{st.busy};
+    if (stream) {
+        send_all(s, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+                    "Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+        std::string sent; // the transcript streamed so far; a delta only ever extends it
+        auto push = [&](std::string all) {
+            // hold back a UTF-8 character that the next token completes
+            size_t k = all.size(), back = 0;
+            while (k > 0 && back < 4 && (static_cast<unsigned char>(all[k - 1]) & 0xC0) == 0x80) { --k; ++back; }
+            if (k > 0) {
+                const unsigned char lead = static_cast<unsigned char>(all[k - 1]);
+                const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+                if (need > back + 1) all.resize(k - 1);
+            }
+            if (all.size() <= sent.size() || all.compare(0, sent.size(), sent) != 0) return;
+            send_all(s, "data: {\"type\":\"transcript.text.delta\",\"delta\":\"" + json_escape(all.substr(sent.size())) + "\"}\n\n");
+            sent = all;
+        };
+        auto r = asr->transcribe(*clip, language, prompt, push);
+        if (!r) {
+            send_all(s, "data: {\"type\":\"error\",\"error\":{\"message\":\"" + json_escape(r.error().message) + "\"}}\n\n");
+            return;
+        }
+        push(r->text);
+        send_all(s, "data: {\"type\":\"transcript.text.done\",\"text\":\"" + json_escape(r->text) + "\"}\n\n");
+        return;
+    }
+    auto r = asr->transcribe(*clip, language, prompt);
+    if (!r) { send_error(s, 500, "Internal Server Error", r.error().message); return; }
+    std::fprintf(stderr, "[asr] %.1f s of audio in %.0f ms (%.0fx real time)\n", r->audio_seconds, r->total_ms,
+                 r->audio_seconds * 1000.0 / (std::max)(1.0, r->total_ms));
+    if (format == "text") {
+        send_response(s, 200, "OK", r->text + "\n", "text/plain; charset=utf-8");
+        return;
+    }
+    char dur[32];
+    std::snprintf(dur, sizeof(dur), "%.3f", r->audio_seconds);
+    if (format == "verbose_json") {
+        std::string lang = r->language;
+        for (char& c : lang) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        send_response(s, 200, "OK", "{\"task\":\"transcribe\",\"language\":\"" + json_escape(lang) + "\",\"duration\":" + dur +
+                                        ",\"text\":\"" + json_escape(r->text) + "\",\"segments\":[]}");
+        return;
+    }
+    send_response(s, 200, "OK", "{\"text\":\"" + json_escape(r->text) + "\",\"usage\":{\"type\":\"duration\",\"seconds\":" +
+                                    std::to_string(static_cast<long long>(std::ceil(r->audio_seconds))) + "}}");
+}
+
 void handle_embeddings(SOCKET s, ServerState& st, const JsonValue& body, int kind /*0 OpenAI, 1 Ollama embed, 2 Ollama embeddings*/) {
     auto err = [&](int code, const char* status, const std::string& msg) {
         if (kind) send_ollama_error(s, code, status, msg);
@@ -1852,6 +2011,9 @@ void handle_client(SOCKET s, ServerState& st) {
         } else {
             st.model_thread.run([&] { handle_embeddings(s, st, *jr, kind); });
         }
+    } else if (req.method == "POST" && (path == "/v1/audio/transcriptions" || path == "/audio/transcriptions" ||
+                                        path == "/inference")) {
+        handle_transcription(s, st, req);
     } else if (req.method == "POST" && path == "/apply-template") {
         with_json(s, req, [&](const JsonValue& b) { handle_generate(s, st, b, true, Api::OpenAI, true); });
     } else if (req.method == "POST" && (path == "/api/chat" || path == "/api/generate")) {
@@ -1973,6 +2135,8 @@ int run_server(const ServeOptions& opt) {
         return 1;
     }
     ServerState st;
+    st.asr_option = opt.asr;
+    st.threads = opt.threads;
     st.owned = std::move(*er);
     st.engine = st.owned.get();
     st.engine_opts = eo;
@@ -2055,6 +2219,7 @@ int cmd_serve(int argc, char** argv, bool web) {
         else if (a == "--parallel" || a == "-np") o.parallel = std::atoi(next());
         else if (a == "--prompt-cache") o.prompt_cache = next();
         else if (a == "--mtp-head") o.mtp_head = next();
+        else if (a == "--asr") o.asr = next();
         else if (a == "--dflash") o.dflash = next();
         else if (a == "--prompt-cache-mb") o.prompt_cache_mb = std::strtoull(next(), nullptr, 10);
         else if (a == "--pooling") {
@@ -2069,7 +2234,7 @@ int cmd_serve(int argc, char** argv, bool web) {
         else if (a == "--slot-save-path") o.slot_save_path = next();
         else if (a == "-h" || a == "--help") {
             std::printf("raminfer %s [-m model] [--host 127.0.0.1] [--port 8080] [--ctx 4096] [-t threads]\n"
-                        "               [--gpu auto|cuda|vk|off] [--speculate] [--draft auto|off|PATH] [--cache-ram MB] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH] [--parallel N] [--pooling mean|last] [--alias name] [--%s] [--no-switch]\n"
+                        "               [--gpu auto|cuda|vk|off] [--speculate] [--draft auto|off|PATH] [--cache-ram MB] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH] [--asr auto|off|PATH] [--parallel N] [--pooling mean|last] [--alias name] [--%s] [--no-switch]\n"
                         "Without -m it uses the model in the 'models' folder (or asks which one).\n"
                         "A request naming another model in the 'models' folder (\"model\": \"Qwen3.5-2B-Q8_0\" or\n"
                         "\"qwen3.5-2b\") loads it in place of the current one; --no-switch keeps the first model.\n"

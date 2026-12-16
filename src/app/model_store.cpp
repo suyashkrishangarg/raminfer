@@ -38,6 +38,9 @@ const std::vector<CatalogModel>& model_catalog() {
          "good everyday assistant for 8 GB computers; sees images", "mmproj-F16.gguf", 0.672},
         {"qwen3.5-9b", "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", 5.68, 8,
          "smarter, needs 8 GB or more; sees images", "mmproj-F16.gguf", 0.918},
+        {"qwen3-asr", "ggml-org/Qwen3-ASR-0.6B-GGUF", "Qwen3-ASR-0.6B-Q8_0.gguf", 0.80, 2,
+         "speech to text in 30 languages; wav, or any format when ffmpeg is installed",
+         "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", 0.21, "models/audio"},
         {"nanbeige4.3-3b", "Nanbeige/Nanbeige4.3-3B-GGUF", "Nanbeige4.3-3B-Q4_K_M.gguf", 2.79, 6,
          "Nanbeige 4.3 3B: strong reasoning for its size, thinks before answering"},
         {"nanbeige4.3-3b-bf16", "Nanbeige/Nanbeige4.3-3B-GGUF", "Nanbeige4.3-3B-BF16.gguf", 8.34, 12,
@@ -556,8 +559,9 @@ bool download(const std::string& url, const fs::path& dest, double expect_bytes,
     std::error_code ec;
     if (fs::exists(dest, ec)) { std::printf("Already downloaded: %s\n", path_utf8(dest).c_str()); return true; }
     const std::string part = path_utf8(dest) + ".part";
-    if (expect_bytes > 0) std::printf("Downloading %s (%.2f GB) into the 'models' folder.\n", what, expect_bytes / 1e9);
-    else std::printf("Downloading %s into the 'models' folder.\n", what);
+    const std::string where = path_utf8(fs::path(dest).parent_path());
+    if (expect_bytes > 0) std::printf("Downloading %s (%.2f GB) into the '%s' folder.\n", what, expect_bytes / 1e9, where.c_str());
+    else std::printf("Downloading %s into the '%s' folder.\n", what, where.c_str());
     std::string cmd;
     if (have_command("curl")) {
         cmd = "curl -L --fail --retry 5 --retry-delay 3 -C -" + curl_hf_auth(url) + " -o \"" + part + "\" \"" + url + "\"";
@@ -1053,22 +1057,37 @@ int cmd_pull(int argc, char** argv) {
         std::fprintf(stderr, "Warning: %s wants about %.0f GB of memory and this computer has %.0f GB. "
                              "It may not run. Downloading anyway.\n", m->name, m->ram_gb, ram);
     std::error_code ec;
-    fs::create_directories("models", ec);
+    const fs::path out_dir = m->dir ? m->dir : "models";
+    fs::create_directories(out_dir, ec);
     std::printf("If a download stops (internet drops, window closed), run the same command again: it continues where it "
                 "left off.\n\n");
     const std::string base = std::string("https://huggingface.co/") + m->repo + "/resolve/main/";
-    const fs::path final_path = fs::path("models") / m->file;
+    const fs::path final_path = out_dir / m->file;
     if (!download(base + m->file + "?download=true", final_path, m->size_gb * 1e9, m->file)) return 1;
-    if (vision && m->mmproj) {
-        const std::string dest = "mmproj-" + model_base_name(fs::path(m->file).stem().string()) + "-F16.gguf";
-        std::printf("\nDownloading the vision file too, so the model can look at pictures (skip with --no-vision).\n");
-        if (!download(base + m->mmproj + "?download=true", fs::path("models") / dest, m->mmproj_gb * 1e9, dest.c_str()))
-            std::fprintf(stderr, "(the model works without it; only image input needs it)\n");
+    const bool audio = std::string(m->dir ? m->dir : "") == "models/audio";
+    if (m->mmproj && (vision || audio)) {
+        // Keep the projector's own name when it already names the model (mmproj-Qwen3-ASR-0.6B-Q8_0.gguf);
+        // otherwise give it the engine's usual mmproj-<model>-F16.gguf name.
+        const std::string src_name = fs::path(m->mmproj).filename().string();
+        const std::string model_base = model_base_name(fs::path(m->file).stem().string());
+        const std::string dest = src_name.find(model_base) != std::string::npos
+                                     ? src_name
+                                     : "mmproj-" + model_base + "-F16.gguf";
+        if (audio)
+            std::printf("\nDownloading the audio encoder too, so the model can hear speech.\n");
+        else
+            std::printf("\nDownloading the vision file too, so the model can look at pictures (skip with --no-vision).\n");
+        if (!download(base + m->mmproj + "?download=true", out_dir / dest, m->mmproj_gb * 1e9, dest.c_str()))
+            std::fprintf(stderr, "(the model works without it; only image and audio input need it)\n");
     }
-    if (g_pull_mtp && mtp_head_eligible(model_base_name(fs::path(m->file).stem().string())))
+    if (!audio && g_pull_mtp && mtp_head_eligible(model_base_name(fs::path(m->file).stem().string())))
         fetch_mtp_head(model_base_name(fs::path(m->file).stem().string()));
-    std::printf("\nDone: %s\nStart chatting with:   raminfer chat\n"
-                "or in your web browser: raminfer web\n", path_utf8(final_path).c_str());
+    if (audio)
+        std::printf("\nDone: %s\nTranscribe with:   raminfer transcribe <audio file>\n"
+                    "or run the server and call /v1/audio/transcriptions\n", path_utf8(final_path).c_str());
+    else
+        std::printf("\nDone: %s\nStart chatting with:   raminfer chat\n"
+                    "or in your web browser: raminfer web\n", path_utf8(final_path).c_str());
     return 0;
 }
 

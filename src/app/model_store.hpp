@@ -20,8 +20,9 @@ struct CatalogModel {
     double      size_gb;     // download size
     double      ram_gb;      // memory for a comfortable chat (smaller works for MoE models, more slowly)
     const char* about;
-    const char* mmproj = nullptr; // vision projector in the same repo (image input), or none
+    const char* mmproj = nullptr; // vision or audio projector in the same repo, or none
     double      mmproj_gb = 0.0;
+    const char* dir = "models";   // where the files go (speech models live in models/audio)
 };
 
 // "Qwen3.6-35B-A3B-UD-Q4_K_M" -> "Qwen3.6-35B-A3B": the file name without its quantization tags.
