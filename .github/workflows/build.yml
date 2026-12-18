@@ -59,6 +59,15 @@ jobs:
           build\test_slice2.exe || exit /b 1
           build\test_features.exe || exit /b 1
           build\test_chat.exe || exit /b 1
+      - name: Benchmark smoke test (smallest model)
+        shell: bash
+        run: |
+          {
+            echo "### Windows benchmark ($SMOKE_MODEL)"
+            echo '```'
+            ./build/raminfer.exe bench -m "models/${SMOKE_MODEL%.gguf}.packed" -p 128 -n 32 -r 1 --gpu off
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Chat and server smoke test
         shell: bash
         run: |
@@ -120,6 +129,14 @@ jobs:
           ./build/test_slice2
           ./build/test_features
           ./build/test_chat
+      - name: Benchmark smoke test (smallest model)
+        run: |
+          {
+            echo "### Linux benchmark ($SMOKE_MODEL)"
+            echo '```'
+            ./build/raminfer bench -m "models/${SMOKE_MODEL%.gguf}.packed" -p 128 -n 32 -r 1 --gpu off
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Chat and server smoke test
         run: |
           printf 'What is the capital of France? Answer in one word.\nAnd of Germany?\n/exit\n' | ./build/raminfer chat -m "models/$SMOKE_MODEL" --temp 0 --no-color | tee chat.txt

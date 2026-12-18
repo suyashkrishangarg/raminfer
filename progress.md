@@ -660,3 +660,13 @@ Still open from the PR's own list: re-run of the last MoE SLRU admit-bar edit (`
 **Regression sweep (2026-12-16, Windows, after these changes).** All 11 binaries exit 0: `test_slice1`, `test_slice2_kernels`, `test_slice2`, `test_slice3_kernels`, `test_slice3` (Bonsai 27B + synthetic hybrids/MoE), `test_inkling2`, `test_slice4` (Vulkan), `test_cuda` (CPU emulation; device part skips: no NVIDIA driver on this laptop), `test_features` (including DFlash, persistent cache and 4 parallel conversations), `test_chat`, `test_asr`. Server check: `POST /v1/audio/transcriptions` returned the exact transcript from `tests/data/asr_test.wav` in 1.46 s; `/lite` serves the Speak button.
 
 **Still open:** no catalog entry for Qwen3-ASR 1.7B until it is actually tested; CUDA validation items from 2026-12-08 (SLRU `f >= 8` on hardware, 3-run GPU tables, Inkling-2-Mini and Qwen3.6-35B-A3B CUDA paths) remain open.
+
+### 2026-12-18 — Phase 0 harness, BENCHMARKS.md, CI benchmark step, and doc sync
+
+- **Hardened `scripts/bench_ab.py`:** replaced the legacy PDH `% Processor Time` busy read (which over-reported 12–40% on this Windows 11 hybrid CPU while OS load was 2–5%) with `kernel32!GetSystemTimes`; calibrated the thermal guard's peak clock strictly from quiet samples so turbo spikes under background load cannot deadlock idle waits; fixed `busy is None` `TypeError`, non-PDH `thermal.enabled` reporting, `--cool-fraction 0` markdown text, `waited_s` wall-clock timing, `shlex.split` quoting, `tmpdir` cleanup in `finally`, `pp/tg @ dN` regex matching, and lowered default `--cool-max` to `60s`.
+- **Generated `BENCHMARKS.md` + `benchmarks/ab-*.{json,md}`** (3 alternating ABBA runs, `-t 4`, `--gpu off`, `i5-13420H` High performance vs `tools/prism_cpu/llama-bench.exe`):
+  - `Qwen3.5-0.8B-Q8_0.packed`: `pp512` **370.37 ± 60.64** vs 227.49 ± 72.95 t/s (**+62.8%**); `tg128` **51.85 ± 7.06** vs 44.82 ± 1.42 t/s (**+15.7%**).
+  - `Qwen3.5-4B-Q4_K_M.packed`: `pp512` **70.14 ± 6.29** vs 49.34 ± 3.20 t/s (**+42.2%**); `tg128` **13.33 ± 0.36** vs 11.90 ± 0.36 t/s (**+12.1%**).
+- **CI benchmark step:** added a small `raminfer bench -p 128 -n 32 -r 1 --gpu off` smoke step on `SMOKE_MODEL` to both Windows and Linux jobs in `.github/workflows/build.yml` (written to `$GITHUB_STEP_SUMMARY`).
+- **Doc sync:** removed `(`winfer`)` from the `README.md` heading, updated the Linux test count (`7` → `11` binaries), linked `ROADMAP.md` and `BENCHMARKS.md`, added a historical-baseline notice to `ARCHITECTURE.md`, and updated `ROADMAP.md` Phase 0 checklist + baseline table.
+- **Not run here:** CUDA validation debt (this laptop reports no NVIDIA driver in `raminfer probe`).

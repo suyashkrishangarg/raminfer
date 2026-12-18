@@ -1,0 +1,144 @@
+{
+  "format": "raminfer-ab-v1",
+  "timestamp": "2026-12-18T17:59:56.034854+00:00",
+  "host": {
+    "system": "Windows",
+    "release": "11",
+    "machine": "AMD64",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13420H",
+    "logical_cpus": 12,
+    "python": "3.12.10",
+    "power_plan": "High performance"
+  },
+  "repo": {
+    "git": "88262a4"
+  },
+  "config": {
+    "model": "C:\\Users\\suyash\\Downloads\\projects\\raminfer\\models\\Qwen3.5-4B-Q4_K_M.packed",
+    "pp": 512,
+    "tg": 128,
+    "runs": 3,
+    "threads": 4,
+    "ctx": 4096,
+    "raminfer_gpu": "off",
+    "llama_ngl": 0,
+    "cooldown": 5.0
+  },
+  "order": [
+    "raminfer",
+    "llama.cpp"
+  ],
+  "thermal": {
+    "enabled": true,
+    "cool_fraction": 0.9,
+    "cool_max": 60.0,
+    "max_busy": 12.0,
+    "peak_clock_percent": 211.1,
+    "guard_waits": 6,
+    "guard_max_wait_hit": 0,
+    "samples": [
+      {
+        "run": 1,
+        "engine": "raminfer",
+        "clock_before": 211.1,
+        "clock_after": 195.0951119672526,
+        "busy_before": 3.7,
+        "waited_s": 1.72,
+        "elapsed_s": 31.51
+      },
+      {
+        "run": 1,
+        "engine": "llama.cpp",
+        "clock_before": 196.2,
+        "clock_after": 171.45326633165828,
+        "busy_before": 8.8,
+        "waited_s": 11.28,
+        "elapsed_s": 34.96
+      },
+      {
+        "run": 2,
+        "engine": "llama.cpp",
+        "clock_before": 193.4,
+        "clock_after": 175.6605463502015,
+        "busy_before": 3.3,
+        "waited_s": 15.35,
+        "elapsed_s": 34.2
+      },
+      {
+        "run": 2,
+        "engine": "raminfer",
+        "clock_before": 195.4,
+        "clock_after": 168.92541743970315,
+        "busy_before": 6.0,
+        "waited_s": 1.73,
+        "elapsed_s": 31.83
+      },
+      {
+        "run": 3,
+        "engine": "raminfer",
+        "clock_before": 194.6,
+        "clock_after": 159.75647412442007,
+        "busy_before": 7.8,
+        "waited_s": 5.81,
+        "elapsed_s": 29.4
+      },
+      {
+        "run": 3,
+        "engine": "llama.cpp",
+        "clock_before": 200.5,
+        "clock_after": 160.00986342943855,
+        "busy_before": 10.2,
+        "waited_s": 4.46,
+        "elapsed_s": 36.82
+      }
+    ]
+  },
+  "results": {
+    "raminfer": {
+      "pp": {
+        "median": 70.14,
+        "mean": 67.08333333333333,
+        "stddev": 6.289231537583375,
+        "runs": [
+          70.14,
+          59.85,
+          71.26
+        ]
+      },
+      "tg": {
+        "median": 13.33,
+        "mean": 13.486666666666666,
+        "stddev": 0.3614323357605589,
+        "runs": [
+          13.33,
+          13.23,
+          13.9
+        ]
+      }
+    },
+    "llama.cpp": {
+      "pp": {
+        "median": 49.340034,
+        "mean": 47.509135333333326,
+        "stddev": 3.202945289603046,
+        "runs": [
+          49.376619,
+          49.340034,
+          43.810753
+        ]
+      },
+      "tg": {
+        "median": 11.896277,
+        "mean": 12.047832333333332,
+        "stddev": 0.3617678599009781,
+        "runs": [
+          12.460729,
+          11.786491,
+          11.896277
+        ]
+      }
+    }
+  },
+  "skipped": {},
+  "errors": []
+}

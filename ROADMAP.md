@@ -53,11 +53,10 @@ Each cell has a reference model set and a target. "Supported" means tested on re
 
 - [x] Speech-to-text slice shipped: `pull qwen3-asr`, tests, docs, `/lite` Speak button, committed.
 - [x] MIT `LICENSE`; storage cleanup (123.8 GB free, no redundant model copies).
-- [ ] One-command A/B harness: raminfer vs llama.cpp vs Ollama vs Strata, identical prompts, alternating runs,
-      thermal guard, JSON + Markdown output.
+- [x] One-command A/B harness (`scripts/bench_ab.py`): raminfer vs llama.cpp vs Ollama vs custom engines (e.g. Strata), identical prompts, alternating ABBA runs, `GetSystemTimes` + PDH thermal guard, JSON + Markdown output.
 - [ ] Finish the CUDA validation debt from 2026-12-08 (SLRU admit-bar on hardware, 3-run GPU tables, Inkling-2-Mini
-      and Qwen3.6-35B-A3B CUDA paths).
-- [ ] `ROADMAP.md` + `BENCHMARKS.md` in the repo; CI benchmark job on the smallest model.
+      and Qwen3.6-35B-A3B CUDA paths). *(Requires NVIDIA GPU / Colab; not present on this laptop.)*
+- [x] `ROADMAP.md` + `BENCHMARKS.md` in the repo; CI benchmark smoke step on the smallest model (`.github/workflows/build.yml`).
 
 **Exit:** every number in README/ROADMAP comes from the harness; no stale counts or unverified paths.
 
@@ -120,12 +119,12 @@ finite and the engineering focused.
 
 | Workload | raminfer | llama.cpp | Status |
 |---|---:|---:|---|
-| Qwen3.5-0.8B Q8_0 pp512 / tg128 | 394.09 / 51.70 t/s | 238.80 / 41.69 | ahead |
-| Qwen3.5-4B Q4_K_M pp512 / tg128 | 84.2 / 14.1 | 56.2 / 12.0 | ahead |
-| Bonsai 27B ternary pp64 / tg | 23.4 / 8.5 | 10.5 / 3.8 | 2.2x |
-| Qwen3-30B-A3B (MoE > RAM) pp64 | 64.6 | 9.8 | 6.6x |
-| Qwen3-0.6B Q8_0 RTX 4050 tg128 | 231 | 214 | +8% |
+| Qwen3.5-0.8B Q8_0 pp512 / tg128 (`-t 4`, ABBA) | 370.37 / 51.85 t/s | 227.49 / 44.82 | +62.8% / +15.7% (`BENCHMARKS.md`) |
+| Qwen3.5-4B Q4_K_M pp512 / tg128 (`-t 4`, ABBA) | 70.14 / 13.33 t/s | 49.34 / 11.90 | +42.2% / +12.1% (`BENCHMARKS.md`) |
+| Bonsai 27B ternary pp64 / tg | 23.4 / 8.5 | 10.5 / 3.8 | 2.2x (`progress.md`) |
+| Qwen3-30B-A3B (MoE > RAM) pp64 | 64.6 | 9.8 | 6.6x (`progress.md`) |
+| Qwen3-0.6B Q8_0 RTX 4050 tg128 | 231 | 214 | +8% (`progress.md`) |
 | Qwen3-8B Q4_K_M RTX 4050 pp512 | 1015 | 2001 | -49% (open) |
 | Qwen3-ASR 0.6B, 7.9 s English | 0.99 s (~8x real time) | not measured | new |
 
-Numbers are copied from `progress.md`; the next harness run re-measures and replaces this table.
+The two Qwen3.5 rows are fresh ABBA medians from `scripts/bench_ab.py` (2026-12-18, `BENCHMARKS.md`, against `tools/prism_cpu/llama-bench.exe`); remaining rows are copied from `progress.md` until re-measured on matching hardware.

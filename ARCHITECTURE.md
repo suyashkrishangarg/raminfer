@@ -1,8 +1,8 @@
-# ARCHITECTURE.md — Phase 2: System Architecture Specification
+# ARCHITECTURE.md — Original Baseline System Architecture Specification
 
-**Status:** Phase 2 specification synced with `RESEARCH.md` and primary sources; awaiting `D1`–`D9` confirmation before Slice 1 implementation.
+> **Historical baseline (2026-11-30).** This document captures the initial pre-Slice-1 design specification under the working name `winfer` (now **raminfer**). Some details have evolved in the shipped engine — e.g., Linux x86-64 support, precompiled CUDA cubins, opt-in `--cache-type q8_0|q4_0`, pragmatic oldest-turn dropping in long chats, and the unified `qwen35.cpp` model path. For the current vision, roadmap, and verified implementation status, read [ROADMAP.md](ROADMAP.md), [README.md](README.md), [GUIDE.md](GUIDE.md), and [progress.md](progress.md).
+
 **Reads with:** `RESEARCH.md` (source tags [S#] refer to its Section 9).
-**Working name:** `winfer` (placeholder; rename freely).
 
 ---
 
