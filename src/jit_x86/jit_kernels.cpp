@@ -1,4 +1,4 @@
-﻿#include "jit_x86/jit_kernels.hpp"
+#include "jit_x86/jit_kernels.hpp"
 #include "kernels/ref_kernels.hpp"
 
 #include <xbyak.h>
@@ -2745,10 +2745,12 @@ void dispatch_rowpanel8_matmul(const RowPanel8Ops& ops, ComputePool& pool,
             if (ops.pq2pl) eval_panel_range_batched(ops, packed_w, act, out, cols, rows, gb, ge);
             else           eval_panel_range_m1(ops, packed_w, act, out, cols, rows, gb, ge);
         };
-        if (total_groups >= 256) {
-            const uint64_t p_ch = (total_groups >= 4096) ? 32 : 16;
-            const uint64_t e_ch = (total_groups >= 4096) ? 16 : 4;
-            const uint64_t e_cut = (total_groups >= 4096) ? 128 : 32;
+        if (total_groups >= 256 || (total_groups >= 96 && rows * cols >= (256ull * 1024ull * 8ull) && pool.decode_ecores())) {
+            const bool big_rows = (total_groups >= 4096);
+            const bool mid_rows = (total_groups >= 256);
+            const uint64_t p_ch = big_rows ? 32 : (mid_rows ? 16 : 8);
+            const uint64_t e_ch = big_rows ? 16 : (mid_rows ? 4 : 2);
+            const uint64_t e_cut = big_rows ? 128 : (mid_rows ? 32 : 16);
             pool.parallel_for_dynamic(total_groups, p_ch, gemv_work, pool.decode_ecores(), e_ch, e_cut);
         } else {
             pool.parallel_for_range(total_groups, 1, gemv_work);
@@ -2870,7 +2872,7 @@ void dispatch_ffn_swiglu(const RowPanel8Ops& ops, ComputePool& pool,
             }
         };
         if (total_groups >= 256) {
-            pool.parallel_for_dynamic(total_groups, 16, work, true, 4, 32);
+            pool.parallel_for_dynamic(total_groups, 16, work, pool.decode_ecores(), 4, 32);
         } else {
             pool.parallel_for_range(total_groups, 1, work);
         }

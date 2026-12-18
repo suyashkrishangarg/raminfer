@@ -670,3 +670,21 @@ Still open from the PR's own list: re-run of the last MoE SLRU admit-bar edit (`
 - **CI benchmark step:** added a small `raminfer bench -p 128 -n 32 -r 1 --gpu off` smoke step on `SMOKE_MODEL` to both Windows and Linux jobs in `.github/workflows/build.yml` (written to `$GITHUB_STEP_SUMMARY`).
 - **Doc sync:** removed `(`winfer`)` from the `README.md` heading, updated the Linux test count (`7` → `11` binaries), linked `ROADMAP.md` and `BENCHMARKS.md`, added a historical-baseline notice to `ARCHITECTURE.md`, and updated `ROADMAP.md` Phase 0 checklist + baseline table.
 - **Not run here:** CUDA validation debt (this laptop reports no NVIDIA driver in `raminfer probe`).
+
+### 2026-12-19 — OpenCode takeover: E-core decode fixes, 11/11 tests, expanded `BENCHMARKS.md`
+
+- **OpenCode handoff recovered:** pushed pending `1e19f28`, `88262a4`, and `1c72ca5` to `origin/main` and finished OpenCode's interrupted `RI_DECODE_ECORES=0` vs `1` experiment on `i5-13420H` (`4P+4E`).
+- **Fixes in `src/jit_x86/jit_kernels.cpp`:**
+  - `dispatch_ffn_swiglu` (`M=1` non-`pq2pl`) hardcoded `use_e_cores = true` instead of `pool.decode_ecores()`, silently ignoring `RI_DECODE_ECORES=0` and `prefer_pcores_for_decode()`. Fixed.
+  - `dispatch_rowpanel8_matmul` (`M=1` non-`pq2pl`) gated E-core bandwidth stealing purely on `total_groups >= 256`, which excluded wide-`K` matrices like `0.8B` `ffn_down` (`1024 × 3584` = 3.9 MB, 128 panels). Now also recruits E-cores when `total_groups >= 96 && rows * cols >= 2M && pool.decode_ecores()` (with smaller `p_ch=8, e_ch=2, e_cut=16`).
+- **Controlled 6-pair `Qwen3.5-0.8B-Q8_0` (`-p 128 -n 128 -r 1 --gpu off --profile`, alternating):**
+  - Before: `ec=0` (`4P`) median `50.10 t/s` (`[51.28, 51.80, 44.78, 48.91, 42.60, 51.42]`); `ec=1` (`4P+4E`) median `54.25 t/s` (`[49.20, 48.07, 54.73, 54.91, 54.43, 54.07]`).
+  - After: `ec=0` (`4P`) median `55.57 t/s` (`[52.53, 55.32, 55.88, 54.23, 55.82, 56.00]`); **`ec=1` (`4P+4E`) median `59.05 t/s`** (`[58.59, 53.10, 59.02, 59.87, 59.08, 60.27]`, **+6.3%** vs `ec=0`, 5/6 pairs; `ffn` `5.83–6.30 ms`, `lm` `4.71–4.82 ms` ≈ `57 GB/s`).
+  - Note: an earlier 3-pair run with `pp512` saw transient `r3` drops under `ec=1` (`19.69` / `10.25 t/s`) while `ec=0` stayed steady; in the 12-run follow-ups `ec=1` beat `ec=0` consistently, while `ec=0` also saw two `ffn`-only dips (`44.78`, `42.60`).
+- **Regression sweep (Release, 0 warnings):** all **11/11** test binaries exit 0 (`test_slice1`, `test_slice2_kernels`, `test_slice2` [3] `55.4 -> 115.4 t/s`, `test_slice3_kernels`, `test_slice3 --real` incl. Bonsai 27B `PQ2_0` and `PTQ1_0` byte-identical parity, `test_inkling2`, `test_slice4` Vulkan, `test_cuda` CPU emulation with GPU skipped, `test_asr` 1,043 ms, `test_features` incl. DFlash/MTP/vision/parallel/prompt-cache, `test_chat`).
+- **Expanded `BENCHMARKS.md`** (ABBA via `scripts/bench_ab.py`, `-t 4`, `--gpu off`, vs `tools/prism_cpu/llama-bench.exe`, no MTP speculation):
+  - `Qwen3.5-0.8B-Q4_K_M.packed` (`3` runs): `pp512` **465.69 ± 31.42** vs 340.84 ± 12.15 (**+36.6%**); `tg128` **71.56 ± 3.50** vs 56.51 ± 1.19 (**+26.6%**).
+  - `Nanbeige4.3-3B-Q4_K_M.packed` (`3` runs): `pp512` **39.57 ± 0.75** vs 27.20 ± 1.03 (**+45.5%**); `tg64` **9.53 ± 0.22** vs 8.76 ± 0.23 (**+8.8%**).
+  - `Ternary-Bonsai-2.5-27B-PQ2_0-mtp.packed` (`2` runs): `pp64` **15.85 ± 0.28** vs 8.37 ± 0.19 (**+89.3%**); `tg32` **5.70 ± 0.16** vs 3.23 ± 0.08 (**+76.7%**).
+  - `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.packed` (`2` runs): `pp64` **17.86 ± 1.42** vs 2.07 ± 0.02 (**+764.6%** / **8.6×**); `tg32` **5.70 ± 0.04** vs 1.77 ± 0.04 (**+221.9%** / **3.2×**).
+- **Still open (no NVIDIA GPU / Colab available here):** CUDA cubin verification, `f >= 8` SLRU admit-bar hardware re-run, 3-run GPU tables, `Inkling-2-Mini` / `Qwen3.6-35B-A3B` CUDA paths, plus >RAM MoE ABBA rows (`Qwen3.6-35B-A3B`, `Inkling-2-Mini`) in `BENCHMARKS.md`.

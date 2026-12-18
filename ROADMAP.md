@@ -120,11 +120,14 @@ finite and the engineering focused.
 | Workload | raminfer | llama.cpp | Status |
 |---|---:|---:|---|
 | Qwen3.5-0.8B Q8_0 pp512 / tg128 (`-t 4`, ABBA) | 370.37 / 51.85 t/s | 227.49 / 44.82 | +62.8% / +15.7% (`BENCHMARKS.md`) |
+| Qwen3.5-0.8B Q4_K_M pp512 / tg128 (`-t 4`, ABBA) | 465.69 / 71.56 t/s | 340.84 / 56.51 | +36.6% / +26.6% (`BENCHMARKS.md`) |
 | Qwen3.5-4B Q4_K_M pp512 / tg128 (`-t 4`, ABBA) | 70.14 / 13.33 t/s | 49.34 / 11.90 | +42.2% / +12.1% (`BENCHMARKS.md`) |
-| Bonsai 27B ternary pp64 / tg | 23.4 / 8.5 | 10.5 / 3.8 | 2.2x (`progress.md`) |
+| Nanbeige4.3-3B Q4_K_M pp512 / tg64 (`-t 4`, ABBA) | 39.57 / 9.53 t/s | 27.20 / 8.76 | +45.5% / +8.8% (`BENCHMARKS.md`) |
+| Bonsai 27B PQ2_0 pp64 / tg32 (`-t 4`, ABBA) | 15.85 / 5.70 t/s | 8.37 / 3.23 | +89.3% / +76.7% (`BENCHMARKS.md`) |
+| Bonsai 27B PTQ1_0 pp64 / tg32 (`-t 4`, ABBA) | 17.86 / 5.70 t/s | 2.07 / 1.77 | 8.6x / 3.2x (`BENCHMARKS.md`) |
 | Qwen3-30B-A3B (MoE > RAM) pp64 | 64.6 | 9.8 | 6.6x (`progress.md`) |
 | Qwen3-0.6B Q8_0 RTX 4050 tg128 | 231 | 214 | +8% (`progress.md`) |
 | Qwen3-8B Q4_K_M RTX 4050 pp512 | 1015 | 2001 | -49% (open) |
 | Qwen3-ASR 0.6B, 7.9 s English | 0.99 s (~8x real time) | not measured | new |
 
-The two Qwen3.5 rows are fresh ABBA medians from `scripts/bench_ab.py` (2026-12-18, `BENCHMARKS.md`, against `tools/prism_cpu/llama-bench.exe`); remaining rows are copied from `progress.md` until re-measured on matching hardware.
+The first six rows are fresh ABBA medians from `scripts/bench_ab.py` (2026-12-18/19, `BENCHMARKS.md`, against `tools/prism_cpu/llama-bench.exe`, no MTP speculation); remaining rows are copied from `progress.md` until re-measured on matching hardware.

@@ -1,0 +1,122 @@
+{
+  "format": "raminfer-ab-v1",
+  "timestamp": "2026-12-18T19:03:46.514123+00:00",
+  "host": {
+    "system": "Windows",
+    "release": "11",
+    "machine": "AMD64",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13420H",
+    "logical_cpus": 12,
+    "python": "3.12.10",
+    "power_plan": "High performance"
+  },
+  "repo": {
+    "git": "1c72ca5"
+  },
+  "config": {
+    "model": "C:\\Users\\suyash\\Downloads\\projects\\raminfer\\models\\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.packed",
+    "pp": 64,
+    "tg": 32,
+    "runs": 2,
+    "threads": 4,
+    "ctx": 4096,
+    "raminfer_gpu": "off",
+    "llama_ngl": 0,
+    "cooldown": 5.0
+  },
+  "order": [
+    "raminfer",
+    "llama.cpp"
+  ],
+  "thermal": {
+    "enabled": true,
+    "cool_fraction": 0.9,
+    "cool_max": 60.0,
+    "max_busy": 12.0,
+    "peak_clock_percent": 208.9,
+    "guard_waits": 4,
+    "guard_max_wait_hit": 0,
+    "samples": [
+      {
+        "run": 1,
+        "engine": "raminfer",
+        "clock_before": 195.2,
+        "clock_after": 169.6042841037204,
+        "busy_before": 1.1,
+        "waited_s": 4.47,
+        "elapsed_s": 23.08
+      },
+      {
+        "run": 1,
+        "engine": "llama.cpp",
+        "clock_before": 184.5,
+        "clock_after": 210.29586001829827,
+        "busy_before": 0.7,
+        "waited_s": 1.72,
+        "elapsed_s": 85.82
+      },
+      {
+        "run": 2,
+        "engine": "llama.cpp",
+        "clock_before": 193.3,
+        "clock_after": 186.21173184357542,
+        "busy_before": 4.2,
+        "waited_s": 1.72,
+        "elapsed_s": 80.6
+      },
+      {
+        "run": 2,
+        "engine": "raminfer",
+        "clock_before": 208.9,
+        "clock_after": 162.44271685761046,
+        "busy_before": 6.7,
+        "waited_s": 1.72,
+        "elapsed_s": 18.23
+      }
+    ]
+  },
+  "results": {
+    "raminfer": {
+      "pp": {
+        "median": 17.855,
+        "mean": 17.855,
+        "stddev": 1.421284630184959,
+        "runs": [
+          18.86,
+          16.85
+        ]
+      },
+      "tg": {
+        "median": 5.695,
+        "mean": 5.695,
+        "stddev": 0.03535533905932725,
+        "runs": [
+          5.67,
+          5.72
+        ]
+      }
+    },
+    "llama.cpp": {
+      "pp": {
+        "median": 2.065185,
+        "mean": 2.065185,
+        "stddev": 0.015522408060606913,
+        "runs": [
+          2.054209,
+          2.076161
+        ]
+      },
+      "tg": {
+        "median": 1.7693405,
+        "mean": 1.7693405,
+        "stddev": 0.0371450263225106,
+        "runs": [
+          1.743075,
+          1.795606
+        ]
+      }
+    }
+  },
+  "skipped": {},
+  "errors": []
+}
