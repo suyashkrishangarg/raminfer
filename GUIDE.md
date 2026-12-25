@@ -18,6 +18,26 @@
 
 ## Step 1 — Get the program
 
+**The easy way (Windows):**
+
+1. Press the **Windows key**, type `powershell` and press **Enter**. A window opens.
+2. Copy this line, click in the window, press **Ctrl** and **V**, then **Enter**:
+   ```
+   irm https://github.com/suyashkrishangarg/raminfer/releases/latest/download/install.ps1 | iex
+   ```
+3. When it says *raminfer is installed*, open the **Start menu**, type `raminfer` and press **Enter**. Go on with
+   [Step 2](#step-2--start-it-and-download-a-model), point 2.
+
+On Linux, paste this in a terminal instead, then type `raminfer chat` in a new terminal:
+```
+curl -fsSL https://github.com/suyashkrishangarg/raminfer/releases/latest/download/install.sh | sh
+```
+
+No administrator rights are needed. To update later, run the same line again. More choices (another drive, uninstalling):
+[Installer options](#installer-options).
+
+**Without installing:**
+
 1. Open **https://github.com/suyashkrishangarg/raminfer/releases** in your web browser.
 2. Under the newest version, click **raminfer-windows-x64.zip** (on Linux: **raminfer-linux-x64.tar.gz**). It downloads.
 3. Open your **Downloads** folder. **Right-click** the zip file, choose **Extract All…**, then click **Extract**.
@@ -233,6 +253,31 @@ Enter. To pick one directly: `raminfer chat -m models\Qwen3.5-4B-Q4_K_M.gguf`.
 - **CPU:** x86-64 with AVX2 + FMA + F16C. AVX-VNNI (Intel 12th gen and newer) is used automatically.
 - **OS:** Windows 11 (native `IoRing` I/O), Windows 10 (overlapped I/O fallback), Linux x86-64.
 
+## Installer options
+
+The installers copy the program to a folder of your own account, check the download against the release's `SHA256SUMS`,
+add the folder to your PATH and (Windows) add a Start menu entry. Options go after the script:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/suyashkrishangarg/raminfer/releases/latest/download/install.ps1))) -Dir D:\raminfer
+```
+```sh
+curl -fsSL https://github.com/suyashkrishangarg/raminfer/releases/latest/download/install.sh | sh -s -- --dir ~/apps/raminfer
+```
+
+| Windows | Linux | Environment variable | Meaning |
+|---|---|---|---|
+| `-Dir <folder>` | `--dir` | `RAMINFER_DIR` | where to install; default `%LOCALAPPDATA%\Programs\raminfer`, Linux `~/.local/share/raminfer` |
+| `-ModelsDir <folder>` | `--models` | `RAMINFER_MODELS` | where models are kept; default `models` inside the install folder. Models are big: choose a drive with room |
+| `-Version v0.2.0` | `--version` | `RAMINFER_VERSION` | a specific release instead of the latest |
+| `-Source <folder or address>` | `--source` | | take the files from a folder (a computer without internet) or another server |
+| `-NoPath`, `-NoShortcut` | `--no-path` | | leave PATH / the Start menu alone |
+| `-Uninstall` | `--uninstall` | | remove the program (give `-Dir` too if you chose one). Models are kept |
+
+**Where models go:** in an installed copy, always the models folder above, whichever folder you run a command in. If the
+folder you are in has its own `models` folder, that one is used. `RAMINFER_MODELS` beats both. A copy unpacked from the
+zip has no fixed folder and uses `models` in the current folder.
+
 ## Build it yourself (Windows)
 
 1. Install **Visual Studio 2022 Build Tools** (free): https://visualstudio.microsoft.com/downloads/ → *Tools for Visual
@@ -280,7 +325,7 @@ Built programs in `build/`:
 | `chat [-m model]` | interactive chat in the terminal |
 | `web [-m model]` | server + opens the chat page in the browser |
 | `serve [-m model]` | OpenAI-compatible HTTP server (and the chat page at `/`) |
-| `pull [name]` | list / download tested models into `./models` (resumable; uses `curl` or `wget`), with their vision file |
+| `pull [name]` | list / download tested models into the [models folder](#installer-options) (resumable; uses `curl` or `wget`), with their vision file |
 | `login [token]` / `logout` | save (or delete) a Hugging Face token for private and gated models |
 | `pull <owner>/<repo>[:QUANT]` | any GGUF repository on Hugging Face; default `Q4_K_M`, else `Q8_0`. Also fetches the repo's `mmproj` (F16) as `mmproj-<model>-F16.gguf`. `--no-vision` skips it. Models split into parts (`-00001-of-…`) are downloaded part by part |
 | `run -m model -p "text"` | complete a raw prompt (no chat template) and print speed |
@@ -289,7 +334,7 @@ Built programs in `build/`:
 | `pack`, `unpack`, `inspect` | convert GGUF ↔ `.packed`, show file contents |
 | `probe`, `bench-hw`, `bench-io file` | show what the program sees on this computer; measure memory and disk speed |
 
-Without `-m`, `chat`, `web` and `serve` look for models in `./models`, `<program folder>/models`, the current folder and
+Without `-m`, `chat`, `web` and `serve` look for models in `./models`, the installed copy's models folder, `<program folder>/models`, the current folder and
 the program folder (a `.packed` file is preferred over the `.gguf` with the same name). One model is used directly;
 several give a numbered list.
 

@@ -27,6 +27,7 @@
 #include "app/api_compat.hpp"
 #include "app/engine.hpp"
 #include "app/model_store.hpp"
+#include "app/models_home.hpp"
 #include "app/speech.hpp"
 #include "app/ui_assets.hpp"
 #include "core/json_min.hpp"
@@ -1902,8 +1903,8 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
         std::string target = arg;
         if (target.empty()) { // the models folder
             std::error_code ec;
-            fs::create_directories("models", ec);
-            target = narrow_utf8(fs::absolute("models", ec).wstring());
+            fs::create_directories(models_home(), ec);
+            target = narrow_utf8(fs::absolute(models_home(), ec).wstring());
         }
         if (!reveal_in_file_manager(target)) send_error(s, 404, "Not Found", "cannot open " + target);
         else ok("");

@@ -1,4 +1,5 @@
 #include "app/speech.hpp"
+#include "app/models_home.hpp"
 
 #include "core/sampling.hpp"
 #include "models/audio_encoder.hpp"
@@ -116,14 +117,8 @@ std::wstring SpeechRecognizer::find_default_model() {
     std::error_code ec;
     fs::path best;
     uintmax_t best_size = 0;
-#ifdef _WIN32
-    wchar_t exe[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    const fs::path here = fs::path(exe).parent_path();
-#else
-    const fs::path here = fs::read_symlink("/proc/self/exe", ec).parent_path();
-#endif
-    for (const fs::path dir : {fs::path(fs::path(L"models") / L"audio"), fs::path(L"models"), here / fs::path(L"models") / L"audio", here / L"models",
+    const fs::path here = exe_folder(), home = models_home();
+    for (const fs::path& dir : {fs::path(fs::path(L"models") / L"audio"), fs::path(L"models"), home / L"audio", home, here / fs::path(L"models") / L"audio", here / L"models",
                                here.parent_path() / fs::path(L"models") / L"audio"}) {
         for (const auto& de : fs::directory_iterator(dir, ec)) {
             if (!de.is_regular_file(ec) || !looks_like_asr_model(de.path().wstring())) continue;

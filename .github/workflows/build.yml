@@ -89,6 +89,19 @@ jobs:
           cp build/raminfer.exe dist/raminfer/
           cp packaging/README-FIRST.txt THIRD_PARTY_NOTICES.md dist/raminfer/
           cd dist && 7z a -tzip raminfer-windows-x64.zip raminfer > /dev/null
+          sha256sum raminfer-windows-x64.zip > SHA256SUMS
+      - name: Installer (install, run, uninstall)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\packaging\install.ps1 -Source dist
+          $dir = "$env:LOCALAPPDATA\Programs\raminfer"
+          Set-Location $env:RUNNER_TEMP
+          raminfer pull
+          if ($LASTEXITCODE -ne 0) { throw 'the installed program does not run from PATH' }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\raminfer.lnk")) { throw 'no Start menu shortcut' }
+          & "$env:GITHUB_WORKSPACE\packaging\install.ps1" -Uninstall
+          if (Test-Path "$dir\raminfer.exe") { throw 'uninstall left the program behind' }
       - uses: actions/upload-artifact@v4
         with:
           name: raminfer-windows-x64
@@ -155,6 +168,20 @@ jobs:
           mkdir -p dist/raminfer
           cp build/raminfer packaging/README-FIRST.txt THIRD_PARTY_NOTICES.md dist/raminfer/
           tar -C dist -czf dist/raminfer-linux-x64.tar.gz raminfer
+          (cd dist && sha256sum raminfer-linux-x64.tar.gz > SHA256SUMS)
+      - name: Installer (install, run, uninstall)
+        run: |
+          sh -n packaging/install.sh
+          shellcheck packaging/install.sh
+          mkdir -p "$RUNNER_TEMP/home/.local/bin"
+          export HOME="$RUNNER_TEMP/home" PATH="$RUNNER_TEMP/home/.local/bin:$PATH"
+          sh packaging/install.sh --source "$PWD/dist"
+          (cd / && raminfer pull)
+          sed 's/^./0/' dist/SHA256SUMS > /tmp/bad-sums && mkdir -p /tmp/bad && mv /tmp/bad-sums /tmp/bad/SHA256SUMS
+          cp dist/raminfer-linux-x64.tar.gz /tmp/bad/ && printf x >> /tmp/bad/raminfer-linux-x64.tar.gz
+          if sh packaging/install.sh --source /tmp/bad; then echo "a damaged download was accepted"; exit 1; fi
+          sh packaging/install.sh --uninstall
+          [ ! -e "$HOME/.local/bin/raminfer" ] && [ ! -e "$HOME/.local/share/raminfer" ]
       - uses: actions/upload-artifact@v4
         with:
           name: raminfer-linux-x64
@@ -167,19 +194,41 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Installers and checksums
+        run: |
+          cp packaging/install.ps1 packaging/install.sh dist/
+          cd dist && sha256sum raminfer-windows-x64.zip raminfer-linux-x64.tar.gz install.ps1 install.sh | tee SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/raminfer-windows-x64.zip
             dist/raminfer-linux-x64.tar.gz
+            dist/install.ps1
+            dist/install.sh
+            dist/SHA256SUMS
           body: |
-            Ready-to-run downloads. No installer and nothing else to install.
+            **Install on Windows** (10 or 11, 64-bit; no administrator rights needed): open PowerShell and paste
 
-            - **Windows** (10 or 11, 64-bit): download `raminfer-windows-x64.zip`, right-click it, choose **Extract All**, open the folder and double-click `raminfer.exe`.
+            ```powershell
+            irm https://github.com/suyashkrishangarg/raminfer/releases/latest/download/install.ps1 | iex
+            ```
+
+            **Install on Linux** (x86-64):
+
+            ```sh
+            curl -fsSL https://github.com/suyashkrishangarg/raminfer/releases/latest/download/install.sh | sh
+            ```
+
+            Then type `raminfer chat` or `raminfer web`. Run the same command again to update.
+
+            **Without installing:**
+
+            - **Windows**: download `raminfer-windows-x64.zip`, right-click it, choose **Extract All**, open the folder and double-click `raminfer.exe`.
             - **Linux** (x86-64): download `raminfer-linux-x64.tar.gz`, then `tar xzf raminfer-linux-x64.tar.gz && cd raminfer && ./raminfer chat`.
 
             Step-by-step instructions: see GUIDE.md in the repository.

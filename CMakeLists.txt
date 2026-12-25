@@ -73,6 +73,7 @@ add_library(winfer_core STATIC
     src/models/audio_encoder.cpp
     src/audio/audio_io.cpp
     src/app/speech.cpp
+    src/app/models_home.cpp
     src/models/inkling2.cpp
     src/models/looped_adapter.cpp
     src/models/lora.cpp

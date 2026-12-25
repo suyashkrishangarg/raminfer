@@ -8,6 +8,21 @@ A Windows-first, C++20 LLM inference engine designed from bare-metal physics to 
 
 ## Start here (no experience needed)
 
+**Install with one command** (no administrator rights; run it again to update):
+
+```powershell
+# Windows 10/11: open PowerShell and paste
+irm https://github.com/suyashkrishangarg/raminfer/releases/latest/download/install.ps1 | iex
+```
+```sh
+# Linux x86-64
+curl -fsSL https://github.com/suyashkrishangarg/raminfer/releases/latest/download/install.sh | sh
+```
+
+Then open **raminfer** from the Start menu, or type `raminfer chat` in a new terminal. [Guide: installer options and uninstalling](GUIDE.md#installer-options).
+
+**Or without installing:**
+
 1. **Download** `raminfer-windows-x64.zip` (or the Linux `.tar.gz`) from the [Releases page](https://github.com/suyashkrishangarg/raminfer/releases), right-click it and choose **Extract All**.
 2. **Double-click `raminfer.exe`.** It offers to download a model (the AI's "brain", once). Type `y` and press Enter.
 3. **Type your question** and press Enter. Everything runs on your computer; nothing you type is sent anywhere.
