@@ -2,7 +2,7 @@
 
 A Windows-first, C++20 LLM inference engine designed from bare-metal physics to run dense, hybrid Gated DeltaNet, ternary (`PQ2_0` / `PTQ1_0`), and MoE models up to ~40B parameters with **zero silent quality loss** and **maximum hardware bandwidth utilization**.
 
-> Built on custom **Xbyak runtime x86-64 JIT kernels** (AVX-VNNI + non-VNNI AVX2), **Zero-SDK Vulkan SPIR-V GPU compute** (`--gpu auto|vk|off`), **Windows 11 `IoRing` async unbuffered I/O**, **dual-class `MoEExpertCache`**, **zero-idle hybrid P/E scheduling**, **crash-safe SoA `.packed` containers**, and **lossless speculative decoding** (`SuffixDecoding` + `MTP`, also lossless under sampling).
+> Built on custom **CUDA tensor core kernels** (no CUDA install needed), **Xbyak runtime x86-64 JIT kernels** (AVX-VNNI + non-VNNI AVX2), **Zero-SDK Vulkan SPIR-V GPU compute** (`--gpu auto|vk|off`), **Windows 11 `IoRing` async unbuffered I/O**, **dual-class `MoEExpertCache`**, **zero-idle hybrid P/E scheduling**, **crash-safe SoA `.packed` containers**, and **lossless speculative decoding** (`SuffixDecoding` + `MTP`, also lossless under sampling).
 
 ---
 
@@ -38,6 +38,22 @@ The [Guide](GUIDE.md) explains every step in plain words, what to do if somethin
 | `raminfer serve` | server for other apps: OpenAI (`http://127.0.0.1:8080/v1`, chat and Responses), Anthropic (`/v1/messages`) and Ollama APIs, llama-server extras (`reasoning_content`, `timings`, `/props`, `/tokenize`) |
 | `raminfer pull [name]` | list / download tested models (with their vision file), or any GGUF on Hugging Face: `pull unsloth/Qwen3.5-4B-GGUF:Q8_0` |
 | `raminfer run`, `bench`, `tokenize` | raw prompts, benchmarks, token ids |
+
+---
+
+## NVIDIA GPUs: raminfer vs llama.cpp
+
+Tokens per second on an RTX 5070 (Windows 11), **raminfer / llama.cpp** (b13712, CUDA, flash attention on), same GGUF files, whole model on the GPU, 2026-12-26. Better number in bold; method in [BENCHMARKS.md](BENCHMARKS.md).
+
+| Model | Prompt, 512 tokens | Prompt, 2048 tokens | Generation |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B Q8_0 | **37,656** / 36,164 | **35,864** / 34,394 | **617** / 515 (+20%) |
+| Qwen3-0.6B Q8_0 | **48,493** / 45,931 | 37,202 / **40,003** | **745** / 593 (+26%) |
+| Qwen3.5-0.8B Q4_K_M | **35,174** / 34,445 | **33,752** / 33,043 | **805** / 603 (+34%) |
+| Qwen3.5-4B Q4_K_M | 8,232 / **8,764** | 7,936 / **8,653** | **198** / 174 (+14%) |
+| Qwen3-8B Q4_K_M | 5,159 / **5,452** | 4,750 / **5,308** | **122** / 119 (+2%) |
+
+raminfer generates faster on all five; llama.cpp still reads prompts 6-12% faster on the 4B and 8B models.
 
 ---
 
