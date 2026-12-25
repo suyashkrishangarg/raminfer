@@ -1,4 +1,5 @@
 #include "app/model_store.hpp"
+#include "app/models_home.hpp"
 
 #include "core/json_min.hpp"
 #include "platform/os.hpp"
@@ -76,18 +77,7 @@ double total_ram_gb() {
 
 namespace {
 
-fs::path exe_dir() {
-#ifdef _WIN32
-    wchar_t buf[4096];
-    const DWORD n = GetModuleFileNameW(nullptr, buf, 4096);
-    if (n == 0 || n >= 4096) return fs::current_path();
-    return fs::path(std::wstring(buf, n)).parent_path();
-#else
-    std::error_code ec;
-    fs::path p = fs::read_symlink("/proc/self/exe", ec);
-    return ec ? fs::current_path() : p.parent_path();
-#endif
-}
+fs::path exe_dir() { return exe_folder(); }
 
 std::string path_utf8(const fs::path& p) {
     const auto u8 = p.u8string();
@@ -156,15 +146,14 @@ std::string read_whole_file(const fs::path& p) {
 bool write_private_file(const fs::path& p, const std::string& body) {
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
-    {
-        std::ofstream o(p, std::ios::binary | std::ios::trunc);
-        o << body;
-        if (!o.flush()) return false;
-    }
+    std::ofstream o(p, std::ios::binary | std::ios::trunc);
+    if (!o) return false;
 #ifndef _WIN32
-    fs::permissions(p, fs::perms::owner_read | fs::perms::owner_write, ec);
+    fs::permissions(p, fs::perms::owner_read | fs::perms::owner_write, ec); // before the secret is in it
+    if (ec) return false;
 #endif
-    return true;
+    o << body;
+    return static_cast<bool>(o.flush());
 }
 
 bool save_library(const ModelLibrary& lib) {
@@ -217,6 +206,9 @@ std::vector<std::pair<fs::path, int>> app_model_dirs() { // {folder, how deep to
 }
 
 } // namespace
+
+std::filesystem::path raminfer_config_dir() { return config_dir(); }
+bool write_user_only_file(const std::filesystem::path& p, const std::string& body) { return write_private_file(p, body); }
 
 bool is_model_file_path(const std::string& path) { return is_model_file(u8path(path)); }
 
@@ -330,7 +322,7 @@ bool model_library_remove(const std::string& path) {
 std::vector<LocalModel> find_local_models() {
     struct Root { fs::path dir; int depth; const char* source; };
     std::vector<Root> roots;
-    for (const fs::path& d : {fs::current_path() / "models", exe_dir() / "models", fs::current_path(), exe_dir()})
+    for (const fs::path& d : {fs::current_path() / "models", models_home(), exe_dir() / "models", fs::current_path(), exe_dir()})
         roots.push_back({d, 0, "models"});
     const ModelLibrary lib = load_model_library();
     for (const std::string& d : lib.folders) roots.push_back({u8path(d), 4, "added"});
@@ -621,7 +613,7 @@ int pull_from_hf(const std::string& spec, bool vision) {
         return 1;
     }
     std::error_code ec;
-    fs::create_directories("models", ec);
+    fs::create_directories(models_home(), ec);
     std::printf("Looking up %s on Hugging Face ...\n", repo.c_str());
     long code = 0;
     const std::string body = hf_api_get("/api/models/" + repo + "?blobs=true", &code);
@@ -703,7 +695,7 @@ int pull_from_hf(const std::string& spec, bool vision) {
     const std::string base = "https://huggingface.co/" + repo + "/resolve/main/";
     for (const F& part : parts) {
         const std::string pf = part.name.substr(part.name.find_last_of('/') + 1);
-        if (!download(base + part.name + "?download=true", fs::path("models") / pf, part.size, pf.c_str())) return 1;
+        if (!download(base + part.name + "?download=true", models_home() / pf, part.size, pf.c_str())) return 1;
     }
     if (vision && !projectors.empty()) {
         const F* pj = nullptr;
@@ -713,7 +705,7 @@ int pull_from_hf(const std::string& spec, bool vision) {
                                                       : split_prefix.substr(split_prefix.find_last_of('/') + 1);
         const std::string dest = "mmproj-" + model_base_name(stem) + "-F16.gguf";
         std::printf("\nThis model can also look at pictures; downloading its vision file too (skip with --no-vision).\n");
-        if (!download(base + pj->name + "?download=true", fs::path("models") / dest, pj->size, dest.c_str()))
+        if (!download(base + pj->name + "?download=true", models_home() / dest, pj->size, dest.c_str()))
             std::fprintf(stderr, "(the model works without it; only image input needs it)\n");
     }
     if (g_pull_mtp && split_prefix.empty() && mtp_head_eligible(model_base_name(fs::path(file).stem().string())))
@@ -789,9 +781,9 @@ std::string hf_plan(const std::string& repo, const std::string& file, bool visio
         !file.ends_with(".gguf"))
         return "not a Hugging Face model file: " + repo + " / " + file;
     std::error_code ec;
-    fs::create_directories("models", ec);
+    fs::create_directories(models_home(), ec);
     static std::atomic<int> seq{0};
-    const fs::path tmp = fs::path("models") / (".hf-info-" + std::to_string(++seq) + ".json");
+    const fs::path tmp = models_home() / (".hf-info-" + std::to_string(++seq) + ".json");
     long code = 0;
     const std::string body = hf_api_get("/api/models/" + repo + "?blobs=true", &code);
     if (body.empty()) {
@@ -824,7 +816,7 @@ std::string hf_plan(const std::string& repo, const std::string& file, bool visio
                              " yet: accept its terms at https://huggingface.co/" + repo;
     }
     auto add = [&](const std::string& name, const std::string& dest_name, bool optional) {
-        out.push_back({base + name + "?download=true", path_utf8(fs::path("models") / u8path(dest_name)), dest_name,
+        out.push_back({base + name + "?download=true", path_utf8(models_home() / u8path(dest_name)), dest_name,
                        sizes[name], optional});
     };
     // A split model (name-00001-of-00003.gguf): every part; packing joins them.
@@ -909,12 +901,12 @@ bool mtp_head_eligible(const std::string& base) {
 
 bool fetch_mtp_head(const std::string& base) {
     std::error_code ec;
-    const fs::path dest = fs::path("models") / (base + ".mtp.safetensors");
+    const fs::path dest = models_home() / (base + ".mtp.safetensors");
     if (fs::exists(dest, ec)) return true;
     if (!mtp_head_eligible(base) || !safe_hf_part(base, false)) return false;
-    fs::create_directories("models", ec);
+    fs::create_directories(models_home(), ec);
     const std::string url = "https://huggingface.co/Qwen/" + base + "/resolve/main/";
-    const fs::path tmp = fs::path("models") / (base + ".mtp.tmp");
+    const fs::path tmp = models_home() / (base + ".mtp.tmp");
     std::printf("\nDownloading the model's own draft head from Qwen/%s (only its MTP part, a few hundred MB): it makes\n"
                 "answers faster with exactly the same text (skip with --no-mtp).\n", base.c_str());
     std::string body;
@@ -1010,7 +1002,7 @@ int cmd_pull_dflash(int argc, char** argv) {
         std::fprintf(stderr, "%s: DFlash drafters are published for Qwen3.5 4B, 9B and 27B.\n", base.c_str());
         return 1;
     }
-    const fs::path dir = (is_file ? given.parent_path() : fs::path("models")) / (base + "-DFlash");
+    const fs::path dir = (is_file ? given.parent_path() : models_home()) / (base + "-DFlash");
     fs::create_directories(dir, ec);
     const std::string url = "https://huggingface.co/z-lab/" + base + "-DFlash/resolve/main/";
     std::printf("DFlash drafter for %s (z-lab/%s-DFlash): it guesses up to 16 words at a time, which the model then\n"
@@ -1057,7 +1049,7 @@ int cmd_pull(int argc, char** argv) {
         std::fprintf(stderr, "Warning: %s wants about %.0f GB of memory and this computer has %.0f GB. "
                              "It may not run. Downloading anyway.\n", m->name, m->ram_gb, ram);
     std::error_code ec;
-    const fs::path out_dir = m->dir ? m->dir : "models";
+    const fs::path out_dir = (models_home() / fs::path(m->dir ? m->dir : "models").lexically_relative("models")).lexically_normal(); // "models/audio" -> audio
     fs::create_directories(out_dir, ec);
     std::printf("If a download stops (internet drops, window closed), run the same command again: it continues where it "
                 "left off.\n\n");

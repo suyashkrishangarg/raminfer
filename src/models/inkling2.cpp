@@ -481,6 +481,20 @@ Result<void> Inkling2Model::load(const std::wstring& model_path, const Inkling2R
         L.ffn_down_scale = resolve_opt(b + "ffn_down_exps.scale");
     }
 
+    // matmul_quant_weight and the expert kernels have nothing to run for other types; the answers would be garbage.
+    auto check_type = [](const InkTensorRef& t, const std::string& name) -> Result<void> {
+        if (t.type == GGMLType::Q8_0 || t.type == GGMLType::NVFP4 || is_kquant(t.type)) return {};
+        return fail(std::string(ggml_type_name(t.type)) + " weights are not supported (" + name + ")");
+    };
+    if (auto r = check_type(output_, "output.weight"); !r) return r.error();
+    for (uint32_t i = 0; i < cfg_.n_phys; ++i) {
+        const auto& L = phys_layers_[i];
+        const std::string b = "blk." + std::to_string(i) + ".";
+        for (const auto& [t, n] : {std::pair{&L.attn_q, "attn_q"}, {&L.attn_k, "attn_k"}, {&L.attn_v, "attn_v"}, {&L.attn_output, "attn_output"},
+                                   {&L.ffn_gate_up_exps, "ffn_gate_up_exps"}, {&L.ffn_down_exps, "ffn_down_exps"}})
+            if (auto r = check_type(*t, b + n + ".weight"); !r) return r.error();
+    }
+
     if (cfg_.is_loop) {
         const uint32_t lc = cfg_.loop_end - cfg_.loop_start;
         loop_weights_.resize(lc);

@@ -688,3 +688,20 @@ Still open from the PR's own list: re-run of the last MoE SLRU admit-bar edit (`
   - `Ternary-Bonsai-2.5-27B-PQ2_0-mtp.packed` (`2` runs): `pp64` **15.85 ± 0.28** vs 8.37 ± 0.19 (**+89.3%**); `tg32` **5.70 ± 0.16** vs 3.23 ± 0.08 (**+76.7%**).
   - `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.packed` (`2` runs): `pp64` **17.86 ± 1.42** vs 2.07 ± 0.02 (**+764.6%** / **8.6×**); `tg32` **5.70 ± 0.04** vs 1.77 ± 0.04 (**+221.9%** / **3.2×**).
 - **Still open (no NVIDIA GPU / Colab available here):** CUDA cubin verification, `f >= 8` SLRU admit-bar hardware re-run, 3-run GPU tables, `Inkling-2-Mini` / `Qwen3.6-35B-A3B` CUDA paths, plus >RAM MoE ABBA rows (`Qwen3.6-35B-A3B`, `Inkling-2-Mini`) in `BENCHMARKS.md`.
+
+### 2026-12-25/26 — NVIDIA prompt speed, installer, presets, llama.cpp fallback, remote access
+
+First session on an RTX 5070 (driver CUDA 13, Windows 11). Reference: llama.cpp b13712 CUDA, flash attention on, same GGUF.
+
+- **Tensor core attention** (`src/gpu_cuda/kernels/attn_sm80.cu`): FP16 operands, FP32 sums and softmax; about 7x the old kernel. The block size is chosen from the number of SMs.
+- **Async double-buffered GEMMs** (`gemm_sm80.cu`) for Q8_0, Q4_K, Q5_K and Q6_K on tensor cores, bit-identical to the old integer path: 80-86 / 97 / 89 / 61 TOPS (was 38 / 47 / 46 / 43). Activations are quantized once per matrix, not once per tile.
+- **Chunked Gated DeltaNet**: 16 tokens per step, exact recurrence in FP32. Prompt batches are 512 tokens on Ampere and newer.
+- Q8_0 prompts read in batches still equal token-by-token decoding exactly. For K-quants on the 4B model logits differ by up to 0.30 between batch sizes (bound in the test: 0.8), enough to swap the top token at a near-tie.
+- **L2 prefetch while decoding** (`src/gpu_cuda/l2_prefetch.cpp`, our own): a side branch of the CUDA graph streams the next matrix into the L2 cache while the current one is multiplied, so the memory bus is busy between and at the edges of the GEMVs. 9-15% faster generation on all five models, same results. Number of blocks and size are timed on the first ~48 real tokens (RTX 5070: 32-40 blocks of 48 SMs, 13-25 MB; with a block on every SM it is 30% *slower* than without, so the tuning matters). `RI_CUDA_NO_L2_PREFETCH=1` turns it off, `RI_CUDA_L2_VERBOSE=1` prints the trials. ptxas removes loads without a consumer: the prefetch loads must be volatile.
+- **Bug fixed: silent garbage.** A supported architecture with a weight type we have no kernel for (e.g. `Q3_K_M`) loaded and answered nonsense, also in v0.1.1. Such files are now refused by our engine and run on the fallback.
+- **Installers** (`packaging/install.ps1`, `install.sh`), **per-model presets** (`src/app/presets.cpp`), **llama.cpp fallback** (`src/app/fallback.cpp`), **`raminfer share`** (`src/app/share.cpp`, docs/REMOTE.md).
+- Pictures and sound for fallback models must be inline (`data:`); links are refused, so no request can make this computer fetch an address.
+- Builds with LLVM-MinGW as well as MSVC on Windows.
+- A/B switches: `RI_CUDA_NO_ATTN_TC`, `RI_CUDA_NO_Q8_ASYNC`, `RI_CUDA_NO_GDN_CHUNK`, `RI_CUDA_CHUNK=n`, `RI_CUDA_PROFILE=1`.
+
+**Not tested yet:** `raminfer share` through a real Cloudflare tunnel; the fallback on Vulkan; GPUs other than the RTX 5070 (kernels are also built for Ampere, Ada and Turing-class cards).

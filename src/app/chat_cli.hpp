@@ -2,6 +2,7 @@
 
 #include "app/engine.hpp"
 
+#include <optional>
 #include <string>
 
 namespace winfer {
@@ -9,24 +10,17 @@ namespace winfer {
 struct ChatOptions {
     std::string   model_path; // empty: pick from the models folder
     EngineOptions engine;
-    Reasoning     reasoning = Reasoning::Off;
+    std::optional<Reasoning> reasoning; // not given: what the model does by default
     std::string   system_prompt;
-    uint32_t      max_tokens = 2048;
-    SamplerParams sampling = default_chat_sampling();
+    uint32_t      max_tokens = 0; // 0 = 2048, or as long as the context allows when the model thinks
+    SamplerParams sampling;          // grammar, DRY, seed, ...; the values below come on top of the model's preset
+    SamplingOverrides overrides;
     bool          seed_given = false;
     bool          color = true;
     bool          show_stats = true;
     bool          offer_download = false; // no model: offer to download one (double-click start)
 
-    // Qwen's recommended non-thinking settings; fine for Inkling too.
-    static SamplerParams default_chat_sampling() {
-        SamplerParams p;
-        p.temperature = 0.7f;
-        p.top_p = 0.8f;
-        p.top_k = 20;
-        p.min_p = 0.0f;
-        return p;
-    }
+    ChatOptions() { engine.max_context = 0; } // sized for the model and this computer
 };
 
 int run_chat(const ChatOptions& co);

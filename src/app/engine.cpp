@@ -1,4 +1,8 @@
 #include "app/engine.hpp"
+#include "app/fallback.hpp"
+
+#include <cctype>
+#include <fstream>
 #include "app/model_store.hpp"
 
 #include "core/gguf.hpp"
@@ -46,9 +50,21 @@ uint64_t available_ram_bytes() {
 #endif
 }
 
+uint64_t total_ram_bytes() {
+#ifdef _WIN32
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    return GlobalMemoryStatusEx(&ms) ? ms.ullTotalPhys : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGESIZE);
+    return (pages > 0 && page > 0) ? static_cast<uint64_t>(pages) * static_cast<uint64_t>(page) : 0;
+#endif
+}
+
 struct ModelHeader {
     std::string arch = "qwen3";
     std::string chat_template;
+    GGUFFile    gguf;
 };
 
 Result<ModelHeader> read_header(const std::wstring& path) {
@@ -63,6 +79,7 @@ Result<ModelHeader> read_header(const std::wstring& path) {
     ModelHeader h;
     h.arch = gf->get_str("general.architecture").value_or("qwen3");
     h.chat_template = gf->get_str("tokenizer.chat_template").value_or("");
+    h.gguf = std::move(*gf);
     return h;
 }
 
@@ -799,21 +816,81 @@ bool ChatEngine::is_end_token(int32_t id) const {
     return id == t.eos_id() || (t.im_end_id() >= 0 && id == t.im_end_id());
 }
 
-Result<std::unique_ptr<ChatEngine>> load_chat_engine(const EngineOptions& opt) {
-    auto h = read_header(opt.model_path);
-    if (!h) return h.error();
+Reasoning reasoning_on(ChatStyle style, const TemplateTraits& tr) {
+    // "Thinking on" without a level: Bonsai's template means its xhigh effort, the others have one level.
+    return tr.effort_instructions ? Reasoning::High : style == ChatStyle::Qwen4 ? Reasoning::Medium : Reasoning::Low;
+}
+
+Reasoning default_reasoning(ChatStyle style, const TemplateTraits& tr) {
+    if (style == ChatStyle::Inkling) return Reasoning::High;
+    return tr.think_by_default ? reasoning_on(style, tr) : Reasoning::Off;
+}
+
+Result<std::unique_ptr<ChatEngine>> load_chat_engine(const EngineOptions& user_opt) {
+    if (user_opt.engine != "auto" && user_opt.engine != "native" && user_opt.engine != "llama.cpp")
+        return fail("--engine takes auto, native or llama.cpp (got '" + user_opt.engine + "')");
+    auto h = read_header(user_opt.model_path);
+    EngineOptions opt = user_opt;
+    if (!h) {
+        // A GGUF file with something newer in it than our reader knows: llama.cpp may still read it.
+        std::ifstream f(std::filesystem::path(opt.model_path), std::ios::binary);
+        char magic[4] = {};
+        if (opt.engine == "native" || !f.read(magic, 4) || std::string_view(magic, 4) != "GGUF") return h.error();
+        if (opt.max_context == 0) opt.max_context = 8192;
+        return load_fallback_engine(opt, nullptr, "raminfer's own engine cannot read this file (" + h.error().message + ")");
+    }
+    if (opt.max_context == 0) {
+        AutoContextInput in;
+        in.ram_bytes = static_cast<uint64_t>(total_ram_bytes());
+        in.file_bytes = h->gguf.file_bytes;
+        std::error_code ec;
+        if (const auto n = std::filesystem::file_size(std::filesystem::path(opt.model_path), ec); !ec) in.file_bytes = n;
+        if (opt.gpu_mode == vk::GpuMode::Auto || opt.gpu_mode == vk::GpuMode::Cuda) in.vram_bytes = cuda_total_vram();
+        in.kv_elem_bytes = opt.cache_type == "q8_0" ? 1.125 : opt.cache_type == "q4_0" ? 0.625 : 2.0;
+        opt.max_context = auto_context(h->gguf, in);
+    }
+    auto finish = [&](std::unique_ptr<ChatEngine> e) -> Result<std::unique_ptr<ChatEngine>> {
+        const bool thinks = default_reasoning(e->style(), e->template_traits()) != Reasoning::Off;
+        e->set_preset(model_preset(h->gguf, narrow_name(opt.model_path), thinks));
+        return e;
+    };
+    auto fallback = [&](const std::string& why) -> Result<std::unique_ptr<ChatEngine>> {
+        auto e = load_fallback_engine(opt, &h->gguf, why);
+        if (!e) return e.error();
+        return finish(std::move(*e));
+    };
+    if (opt.engine == "llama.cpp") return fallback("--engine llama.cpp was asked for");
+    // An automatic context that does not fit the memory free right now (other programs are using it) is made smaller.
+    auto load = [&](auto& e) {
+        for (;;) {
+            Result<void> r = e.load(opt, h->arch, h->chat_template);
+            if (r || user_opt.max_context != 0 || opt.max_context <= 4096 ||
+                r.error().message.find("Insufficient") == std::string::npos) return r;
+            opt.max_context = (std::max)(4096u, opt.max_context / 2);
+        }
+    };
+    // A model of a supported family can still use a weight type or option our engine does not have.
+    auto failed = [&](const Error& err) -> Result<std::unique_ptr<ChatEngine>> {
+        std::string low = err.message;
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool unsupported = low.find("unsupported") != std::string::npos || low.find("not supported") != std::string::npos;
+        if (!unsupported || opt.engine == "native" || opt.model_path.ends_with(L".packed")) return err;
+        return fallback("raminfer's own engine cannot run this file (" + err.message + ")");
+    };
     if (h->arch == "inkling2" || h->arch == "inkling2_loop") {
         auto e = std::make_unique<InklingEngine>();
-        if (auto r = e->load(opt, h->arch, h->chat_template); !r) return r.error();
-        return std::unique_ptr<ChatEngine>(std::move(e));
+        if (auto r = load(*e); !r) { e.reset(); return failed(r.error()); }
+        return finish(std::move(e));
     }
     if (h->arch == "qwen3" || h->arch == "qwen35" || h->arch == "qwen3moe" || h->arch == "qwen35moe" || h->arch == "nanbeige" ||
         h->arch == "qwen4exp") {
         auto e = std::make_unique<QwenEngine>();
-        if (auto r = e->load(opt, h->arch, h->chat_template); !r) return r.error();
-        return std::unique_ptr<ChatEngine>(std::move(e));
+        if (auto r = load(*e); !r) { e.reset(); return failed(r.error()); }
+        return finish(std::move(e));
     }
-    return fail("Unsupported model architecture '" + h->arch + "' (supported: qwen3, qwen35, qwen3moe, qwen35moe, qwen4exp, nanbeige, inkling2)");
+    const std::string why = "raminfer's own engine does not have the model type '" + h->arch + "' yet";
+    if (opt.engine == "native") return fail(why + " (it has: qwen3, qwen35, qwen3moe, qwen35moe, qwen4exp, nanbeige, inkling2)");
+    return fallback(why);
 }
 
 // ---------------------------------------------------------------------------------------------------------

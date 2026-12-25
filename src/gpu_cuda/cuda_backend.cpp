@@ -151,6 +151,39 @@ Result<void> CudaBackend::init() {
         for (int i = 0; i < 3; ++i) {
             if (auto r = check(api_->cuModuleGetFunction(&fn_kq_gemm_tc_[i], mod_sm80_, kq_tc_names[i]), kq_tc_names[i]); !r) return r;
         }
+        if (auto r = load_module(&mod_attn_sm80_, "attn_sm80", kPtx_attn_sm80); !r) {
+            shutdown();
+            return r;
+        }
+        if (auto r = load_module(&mod_gemm_sm80_, "gemm_sm80", kPtx_gemm_sm80); !r) {
+            shutdown();
+            return r;
+        }
+        if (auto r = check(api_->cuModuleGetFunction(&fn_q8_tc_, mod_sm80_, "q8p8_gemm_tc"), "q8p8_gemm_tc"); !r) return r;
+        if (!std::getenv("RI_CUDA_NO_Q8_ASYNC")) { // A/B switch
+            if (auto r = check(api_->cuModuleGetFunction(&fn_q8_act_, mod_gemm_sm80_, "q8_quant_act"), "q8_quant_act"); !r) return r;
+            if (auto r = check(api_->cuModuleGetFunction(&fn_q8_async_, mod_gemm_sm80_, "q8p8_gemm_async"), "q8p8_gemm_async"); !r)
+                return r;
+            if (auto r = check(api_->cuModuleGetFunction(&fn_kq_sums_, mod_gemm_sm80_, "q8k_block_sums"), "q8k_block_sums"); !r) return r;
+            const char* kq_async_names[] = {"q4k_gemm_async", "q5k_gemm_async", "q6k_gemm_async"};
+            for (int i = 0; i < 3; ++i)
+                if (auto r = check(api_->cuModuleGetFunction(&fn_kq_async_[i], mod_gemm_sm80_, kq_async_names[i]), kq_async_names[i]); !r)
+                    return r;
+        }
+        const char* attn_names[] = {"attn_prefill_tc_hd64", "attn_prefill_tc_hd128", "attn_prefill_tc_hd256"};
+        for (int i = 0; i < 3; ++i) {
+            AttnTc& a = attn_tc_[i];
+            a = AttnTc{64u << i, 0u, nullptr};
+            if (std::getenv("RI_CUDA_NO_ATTN_TC")) continue; // A/B switch
+            if (auto r = check(api_->cuModuleGetFunction(&a.fn, mod_attn_sm80_, attn_names[i]), attn_names[i]); !r) return r;
+            // Wide heads gain from more queries per key tile; narrow ones run out of registers first.
+            for (a.max_warps = a.head_dim == 256u ? 8u : 4u; a.max_warps > 1u; a.max_warps /= 2u) {
+                const uint32_t dyn = a.max_warps * 32u * a.head_dim;
+                if (dyn + 32768u <= 49152u && !api_->cuFuncSetAttribute) break;
+                if (api_->cuFuncSetAttribute && api_->cuFuncSetAttribute(a.fn, CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+                                                                         static_cast<int>(dyn)) == CUDA_SUCCESS) break;
+            }
+        }
     }
     info_.kernel_load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_load0).count();
     if (jit_modules > 0) info_.kernel_source = "PTX JIT";
@@ -168,9 +201,69 @@ void CudaBackend::recompute_cache_budget() {
     cache_budget_ = free_b > reserve ? free_b - reserve : 0;
 }
 
+Result<void> CudaBackend::ensure_act(size_t bytes) {
+    if (bytes <= act_buf_.bytes) return {};
+    if (auto r = check(api_->cuStreamSynchronize(stream_), "sync"); !r) return r; // kernels may still read the old buffer
+    return ensure(act_buf_, bytes);
+}
+
+Result<void> CudaBackend::kq_gemm(uint32_t type, CUdeviceptr q, CUdeviceptr d, CUdeviceptr w, CUdeviceptr y, uint32_t m,
+                                  uint32_t n, uint32_t k) {
+    if (type < 4u || type > 6u || !fn_kq_async_[type - 4u] || n % 8u || k % 256u) return fail("cuda: kq_gemm shape");
+    uint32_t g = type == 6u ? 16u : 8u;
+    const uint32_t nsb = k / 256u;
+    const size_t sums = size_t(nsb) * m * g * 2u;
+    if (auto r = ensure_act(sums + size_t(nsb) * ((m + 3u) & ~3u) * 4u); !r) return r;
+    CUdeviceptr s = act_buf_.ptr, dt = s + sums; // sums is a multiple of 16
+    void* sargs[] = {&q, &d, &s, &dt, &m, &k, &g};
+    if (auto r = check(api_->cuLaunchKernel(fn_kq_sums_, nsb, m, 1, 32, 1, 1, 0, stream_, sargs, nullptr), "launch q8k_block_sums"); !r)
+        return r;
+    void* args[] = {&q, &s, &dt, &w, &y, &m, &n, &k};
+    return check(api_->cuLaunchKernel(fn_kq_async_[type - 4u], (m + 63u) / 64u, (n + 63u) / 64u, 1, 128, 1, 1, 0, stream_, args,
+                                      nullptr), "launch kq_gemm_async");
+}
+
+Result<void> CudaBackend::q8_gemm(CUdeviceptr x, CUdeviceptr w, CUdeviceptr y, uint32_t m, uint32_t n, uint32_t k) {
+    if (n % 8u || k % 32u || w % 16u || !fn_q8_async_) {
+        void* args[] = {&x, &w, &y, &m, &n, &k};
+        return check(api_->cuLaunchKernel(fn_q8_tc_, (n + 63u) / 64u, (m + 63u) / 64u, 1, 256, 1, 1, 0, stream_, args, nullptr),
+                     "launch q8p8_gemm_tc");
+    }
+    const size_t codes = size_t(m) * k;
+    const size_t need = codes + size_t(k / 32u) * ((m + 1u) & ~1u) * 8u;
+    if (auto r = ensure_act(need); !r) return r;
+    CUdeviceptr q = act_buf_.ptr, d = act_buf_.ptr + codes; // codes is a multiple of 32
+    void* qargs[] = {&x, &q, &d, &m, &k};
+    if (auto r = check(api_->cuLaunchKernel(fn_q8_act_, (k + 255u) / 256u, m, 1, 32, 1, 1, 0, stream_, qargs, nullptr),
+                       "launch q8_quant_act"); !r) return r;
+    void* args[] = {&q, &d, &w, &y, &m, &n, &k};
+    return check(api_->cuLaunchKernel(fn_q8_async_, (m + 63u) / 64u, (n + 63u) / 64u, 1, 128, 1, 1, 0, stream_, args, nullptr),
+                 "launch q8p8_gemm_async");
+}
+
+uint32_t CudaBackend::prefill_chunk() const {
+    if (const char* e = std::getenv("RI_CUDA_CHUNK"))
+        if (const int v = std::atoi(e); v >= 16 && v <= 8192) return static_cast<uint32_t>(v);
+    return info_.cc_major >= 8 ? 512u : 256u;
+}
+
+Result<void> CudaBackend::attn_prefill_tc(CUdeviceptr q, CUdeviceptr k, CUdeviceptr v, CUdeviceptr out, CUdeviceptr pos,
+                                          uint32_t m, uint32_t n_head, uint32_t n_kv, uint32_t head_dim, uint32_t max_ctx,
+                                          float scale) {
+    const AttnTc* a = attn_tc_for(head_dim);
+    if (!a) return fail("cuda: no tensor core attention for this head width");
+    // The largest block that still keeps about two thirds of the SMs busy (measured best on 48 SMs).
+    uint32_t w = a->max_warps;
+    const uint32_t want = (static_cast<uint32_t>(info_.sm_count) * 2u) / 3u;
+    while (w > 1u && n_head * ((m + 16u * w - 1u) / (16u * w)) < want) w /= 2u;
+    void* args[] = {&q, &k, &v, &out, &pos, &m, &n_head, &n_kv, &max_ctx, &scale};
+    return check(api_->cuLaunchKernel(a->fn, n_head, (m + 16u * w - 1u) / (16u * w), 1, 32u * w, 1, 1, w * 32u * head_dim,
+                                      stream_, args, nullptr), "launch attn_prefill_tc");
+}
+
 Result<CUfunction> CudaBackend::function(const char* name) const {
     CUfunction f = nullptr;
-    for (CUmodule m : {mod_, mod_decode_, mod_qwen35_, mod_sm80_}) {
+    for (CUmodule m : {mod_, mod_decode_, mod_qwen35_, mod_sm80_, mod_attn_sm80_, mod_gemm_sm80_}) {
         if (m && api_->cuModuleGetFunction(&f, m, name) == CUDA_SUCCESS && f) return f;
     }
     return fail(std::string("cuda: kernel not found: ") + name);
@@ -189,7 +282,7 @@ void CudaBackend::shutdown() {
     if (!api_) return;
     if (ctx_) api_->cuCtxSetCurrent(ctx_);
     clear_weight_cache();
-    for (DevBuf* b : {&x_buf_, &y_buf_, &w_scratch_}) {
+    for (DevBuf* b : {&x_buf_, &y_buf_, &w_scratch_, &act_buf_}) {
         if (b->ptr) api_->cuMemFree(b->ptr);
         *b = DevBuf{};
     }
@@ -209,6 +302,13 @@ void CudaBackend::shutdown() {
     mod_qwen35_ = nullptr;
     if (mod_sm80_) api_->cuModuleUnload(mod_sm80_);
     mod_sm80_ = nullptr;
+    if (mod_attn_sm80_) api_->cuModuleUnload(mod_attn_sm80_);
+    mod_attn_sm80_ = nullptr;
+    if (mod_gemm_sm80_) api_->cuModuleUnload(mod_gemm_sm80_);
+    mod_gemm_sm80_ = nullptr;
+    fn_q8_act_ = fn_q8_async_ = fn_q8_tc_ = fn_kq_sums_ = nullptr;
+    for (CUfunction& f : fn_kq_async_) f = nullptr;
+    for (AttnTc& a : attn_tc_) a = AttnTc{};
     for (int i = 0; i < 3; ++i) fn_kq_gemm_tc_[i] = nullptr;
     external_.clear();
     if (ctx_) api_->cuDevicePrimaryCtxRelease(dev_);

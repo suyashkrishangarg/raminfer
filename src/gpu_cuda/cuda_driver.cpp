@@ -93,6 +93,8 @@ const DriverApi* load_driver(std::string* why_not) {
             all &= bind(api.lib, api.cuEventSynchronize, "cuEventSynchronize");
             all &= bind(api.lib, api.cuEventElapsedTime, "cuEventElapsedTime");
             all &= bind(api.lib, api.cuEventDestroy, "cuEventDestroy", "cuEventDestroy_v2");
+            bind(api.lib, api.cuStreamWaitEvent, "cuStreamWaitEvent");
+            bind(api.lib, api.cuFuncSetAttribute, "cuFuncSetAttribute");
             bind(api.lib, api.cuStreamBeginCapture, "cuStreamBeginCapture", "cuStreamBeginCapture_v2");
             bind(api.lib, api.cuStreamEndCapture, "cuStreamEndCapture");
             bind(api.lib, api.cuGraphInstantiateWithFlags, "cuGraphInstantiateWithFlags");

@@ -85,7 +85,7 @@ def check_ptxas(ptx, name, archs=None):
             r = subprocess.run([ptxas, f'-arch={arch}', '-v', p, '-o', os.path.join(td, 'o.cubin')],
                                capture_output=True, text=True)
             if r.returncode != 0:
-                sys.exit(f'ptxas {arch} failed for {name}:\n{r.stderr}')
+                sys.exit(f'ptxas {arch} failed for {name}:\n{r.stdout}{r.stderr}')
             diagnostics = r.stdout + r.stderr
             print(diagnostics.strip())
             regs = [l.split('Used ')[1].strip() for l in diagnostics.splitlines() if 'Used ' in l]

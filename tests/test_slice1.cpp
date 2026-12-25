@@ -126,7 +126,7 @@ int test_cpu_and_jit() {
     CHECK(fn_r.has_value(), "emit_dot_f32_smoke_kernel");
 
     using DotFn = float(*)(const float*, const float*, size_t);
-    auto fn = reinterpret_cast<DotFn>(*fn_r);
+    auto fn = reinterpret_cast<DotFn>(const_cast<void*>(*fn_r));
 
     std::mt19937 rng(42);
     std::uniform_real_distribution<float> dist(-1.0f, 1.0f);

@@ -1,8 +1,22 @@
 # Benchmarks
 
-Every table below is produced by `scripts/bench_ab.py`: alternating ABBA runs on one model file,
+Unless a section says otherwise, every table below is produced by `scripts/bench_ab.py`: alternating ABBA runs on one model file,
 median and spread, thermal guard active. Vendor numbers are labelled as vendor numbers.
 The local `llama.cpp` baseline binary for the 2026-12-18 runs below is `tools/prism_cpu/llama-bench.exe` (PrismML fork, CPU `-t 4`); raw per-run samples and thermal metadata are saved in `benchmarks/`.
+
+### 2026-12-26 - NVIDIA GeForce RTX 5070, whole model on the GPU
+
+Tokens per second, raminfer / llama.cpp b13712 (CUDA build, `-ngl 99 -fa 1`), same GGUF files (packed for raminfer), Windows 11,
+driver CUDA 13.3. Not made with `bench_ab.py`: two alternating rounds of `raminfer bench -r 5` and `llama-bench -r 5`; each engine's
+better round is shown. The first ~48 generated tokens of raminfer include the tuning of its L2 prefetch.
+
+| Model | Prompt, 512 tokens | Prompt, 2048 tokens | Generation |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B Q8_0 | **37,656** / 36,164 | **35,864** / 34,394 | **617** / 515 (+20%) |
+| Qwen3-0.6B Q8_0 | **48,493** / 45,931 | 37,202 / **40,003** | **745** / 593 (+26%) |
+| Qwen3.5-0.8B Q4_K_M | **35,174** / 34,445 | **33,752** / 33,043 | **805** / 603 (+34%) |
+| Qwen3.5-4B Q4_K_M | 8,232 / **8,764** | 7,936 / **8,653** | **198** / 174 (+14%) |
+| Qwen3-8B Q4_K_M | 5,159 / **5,452** | 4,750 / **5,308** | **122** / 119 (+2%) |
 
 ### 2026-12-18 - Qwen3.5-0.8B-Q8_0.packed on 13th Gen Intel(R) Core(TM) i5-13420H
 

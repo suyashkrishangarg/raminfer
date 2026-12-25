@@ -1095,9 +1095,9 @@ int cmd_bench_hw(int argc, char** argv) {
         };
 
         PrefetchGemv g_np(0), g_t0_544(1), g_t0_1088(2);
-        GemvPanel8Fn fn_np      = reinterpret_cast<GemvPanel8Fn>(*arena.finalize_code(g_np.getCode(), g_np.getSize()));
-        GemvPanel8Fn fn_t0_544  = reinterpret_cast<GemvPanel8Fn>(*arena.finalize_code(g_t0_544.getCode(), g_t0_544.getSize()));
-        GemvPanel8Fn fn_t0_1088 = reinterpret_cast<GemvPanel8Fn>(*arena.finalize_code(g_t0_1088.getCode(), g_t0_1088.getSize()));
+        GemvPanel8Fn fn_np      = reinterpret_cast<GemvPanel8Fn>(const_cast<void*>(*arena.finalize_code(g_np.getCode(), g_np.getSize())));
+        GemvPanel8Fn fn_t0_544  = reinterpret_cast<GemvPanel8Fn>(const_cast<void*>(*arena.finalize_code(g_t0_544.getCode(), g_t0_544.getSize())));
+        GemvPanel8Fn fn_t0_1088 = reinterpret_cast<GemvPanel8Fn>(const_cast<void*>(*arena.finalize_code(g_t0_1088.getCode(), g_t0_1088.getSize())));
 
         constexpr size_t kCols = 1024, kKb = kCols / 32, kPanelBytes = kKb * 8 * 34;
         const size_t n_panels = kBufBytes / kPanelBytes;
@@ -1269,11 +1269,11 @@ int cmd_bench_hw(int argc, char** argv) {
 
         MultiFastGemv g_mf_1088(1088), g_mf_1632(1632);
         MultiDualGemv g_md_1088(1088), g_md_1632(1632), g_md_2176(2176);
-        auto fn_mf_1088 = reinterpret_cast<GemvPanel8MultiFn>(*arena.finalize_code(g_mf_1088.getCode(), g_mf_1088.getSize()));
-        auto fn_mf_1632 = reinterpret_cast<GemvPanel8MultiFn>(*arena.finalize_code(g_mf_1632.getCode(), g_mf_1632.getSize()));
-        auto fn_md_1088 = reinterpret_cast<GemvPanel8MultiFn>(*arena.finalize_code(g_md_1088.getCode(), g_md_1088.getSize()));
-        auto fn_md_1632 = reinterpret_cast<GemvPanel8MultiFn>(*arena.finalize_code(g_md_1632.getCode(), g_md_1632.getSize()));
-        auto fn_md_2176 = reinterpret_cast<GemvPanel8MultiFn>(*arena.finalize_code(g_md_2176.getCode(), g_md_2176.getSize()));
+        auto fn_mf_1088 = reinterpret_cast<GemvPanel8MultiFn>(const_cast<void*>(*arena.finalize_code(g_mf_1088.getCode(), g_mf_1088.getSize())));
+        auto fn_mf_1632 = reinterpret_cast<GemvPanel8MultiFn>(const_cast<void*>(*arena.finalize_code(g_mf_1632.getCode(), g_mf_1632.getSize())));
+        auto fn_md_1088 = reinterpret_cast<GemvPanel8MultiFn>(const_cast<void*>(*arena.finalize_code(g_md_1088.getCode(), g_md_1088.getSize())));
+        auto fn_md_1632 = reinterpret_cast<GemvPanel8MultiFn>(const_cast<void*>(*arena.finalize_code(g_md_1632.getCode(), g_md_1632.getSize())));
+        auto fn_md_2176 = reinterpret_cast<GemvPanel8MultiFn>(const_cast<void*>(*arena.finalize_code(g_md_2176.getCode(), g_md_2176.getSize())));
 
         auto run_mgemv = [&](const char* label, GemvPanel8MultiFn fn, ComputePool& mp, bool dyn, bool use_e) {
             const uint64_t np_even = n_panels & ~1ull;
@@ -1489,6 +1489,7 @@ void print_usage() {
         "  raminfer chat                  chat in this window\n"
         "  raminfer web                   chat in your web browser\n"
         "  raminfer serve                 OpenAI-compatible server for other apps (http://127.0.0.1:8080/v1)\n"
+        "  raminfer share                 use your model from anywhere, with an API key (Cloudflare tunnel)\n"
         "  (add --help after any of these for options, e.g. raminfer chat --help)\n"
         "\n"
         "Tools:\n"
@@ -1565,6 +1566,7 @@ int main(int argc, char** argv) {
     if (cmd == "bench") return cmd_bench(argc, argv);
     if (cmd == "serve" || cmd == "server") return cmd_serve(argc, argv, false);
     if (cmd == "web") return cmd_serve(argc, argv, true);
+    if (cmd == "share") return cmd_share(argc, argv);
     if (cmd == "chat") return cmd_chat(argc, argv);
     if (cmd == "pull" || cmd == "download") return cmd_pull(argc, argv);
     if (cmd == "pull-mtp") return cmd_pull_mtp(argc, argv);

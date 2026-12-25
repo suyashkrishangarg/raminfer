@@ -44,6 +44,8 @@ constexpr int CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE = 38;
 constexpr int CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75;
 constexpr int CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR = 76;
 
+constexpr int CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES = 8;
+
 // cuModuleLoadDataEx JIT options.
 constexpr int CU_JIT_INFO_LOG_BUFFER = 3;
 constexpr int CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES = 4;
@@ -79,12 +81,14 @@ struct DriverApi {
     CUresult (*cuModuleGetFunction)(CUfunction*, CUmodule, const char*) = nullptr;
     CUresult (*cuLaunchKernel)(CUfunction, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int,
                                unsigned int, unsigned int, CUstream, void**, void**) = nullptr;
+    CUresult (*cuFuncSetAttribute)(CUfunction, int, int) = nullptr; // optional
     CUresult (*cuGetErrorString)(CUresult, const char**) = nullptr;
     CUresult (*cuEventCreate)(CUevent*, unsigned int) = nullptr;
     CUresult (*cuEventRecord)(CUevent, CUstream) = nullptr;
     CUresult (*cuEventSynchronize)(CUevent) = nullptr;
     CUresult (*cuEventElapsedTime)(float*, CUevent, CUevent) = nullptr;
     CUresult (*cuEventDestroy)(CUevent) = nullptr;
+    CUresult (*cuStreamWaitEvent)(CUstream, CUevent, unsigned int) = nullptr; // optional
     // Optional (CUDA graphs, driver >= 11.4); null when unavailable, callers fall back to plain launches.
     CUresult (*cuStreamBeginCapture)(CUstream, int) = nullptr;
     CUresult (*cuStreamEndCapture)(CUstream, CUgraph*) = nullptr;

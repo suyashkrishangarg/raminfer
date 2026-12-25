@@ -15,6 +15,14 @@ if(WIN32)
         NOMINMAX
         _CRT_SECURE_NO_WARNINGS
     )
+    if(NOT MSVC)
+        # LLVM-MinGW / GCC: same instruction floor and FP rules as Linux; Windows 11 API level for IoRing;
+        # everything linked statically so the .exe needs no runtime DLLs.
+        add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A00000C)
+        add_compile_options(-march=x86-64-v3 -mtune=generic -ffp-contract=off -fno-strict-aliasing -Wall -Wno-unused-function
+                            -Wno-unused-variable -Wno-unused-but-set-variable -Wno-sign-compare)
+        add_link_options(-static)
+    endif()
 else()
     # Linux (Colab / cloud GPUs): Win32-on-POSIX shim + native I/O, futex parking and System V JIT thunks.
     # x86-64-v3 = AVX2/FMA/F16C/BMI2, the floor every intrinsic path assumes; wider ISAs are picked by the JIT.
@@ -65,6 +73,9 @@ add_library(winfer_core STATIC
     src/models/audio_encoder.cpp
     src/audio/audio_io.cpp
     src/app/speech.cpp
+    src/app/models_home.cpp
+    src/app/presets.cpp
+    src/app/fallback.cpp
     src/models/inkling2.cpp
     src/models/looped_adapter.cpp
     src/models/lora.cpp
@@ -72,6 +83,7 @@ add_library(winfer_core STATIC
     src/gpu_vk/vk_backend.cpp
     src/gpu_cuda/cuda_driver.cpp
     src/gpu_cuda/cuda_backend.cpp
+    src/gpu_cuda/l2_prefetch.cpp
     src/gpu_cuda/cuda_decoder.cpp src/gpu_cuda/qwen35_decoder.cpp
 )
 target_compile_definitions(winfer_core PUBLIC XXH_STATIC_LINKING_ONLY)
@@ -89,6 +101,7 @@ if(WIN32)
         dxgi
         synchronization
         psapi
+        ws2_32
     )
 else()
     target_link_libraries(winfer_core PUBLIC xxhash Threads::Threads ${CMAKE_DL_LIBS})
@@ -115,7 +128,7 @@ add_custom_command(
     COMMENT "Embedding the llama.cpp web UI"
     VERBATIM)
 
-add_executable(raminfer src/app/main.cpp src/app/server.cpp src/app/api_compat.cpp src/app/engine.cpp src/app/chat_cli.cpp src/app/model_store.cpp
+add_executable(raminfer src/app/main.cpp src/app/server.cpp src/app/api_compat.cpp src/app/engine.cpp src/app/chat_cli.cpp src/app/model_store.cpp src/app/share.cpp
                ${LLAMA_UI_CPP})
 target_include_directories(raminfer PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_include_directories(raminfer PRIVATE ${CMAKE_BINARY_DIR}/generated)
@@ -151,9 +164,18 @@ target_link_libraries(test_cuda PRIVATE winfer_core)
 add_executable(test_features tests/test_features.cpp)
 target_link_libraries(test_features PRIVATE winfer_core)
 
+add_executable(test_presets tests/test_presets.cpp)
+target_link_libraries(test_presets PRIVATE winfer_core)
+
+add_executable(test_fallback tests/test_fallback.cpp src/app/engine.cpp)
+target_link_libraries(test_fallback PRIVATE winfer_core)
+
 add_executable(test_asr tests/test_asr.cpp)
 target_link_libraries(test_asr PRIVATE winfer_core)
 
 add_executable(test_chat tests/test_chat.cpp src/app/engine.cpp)
 target_include_directories(test_chat PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_chat PRIVATE winfer_core)
+
+# A stand-in for cloudflared, for tests/test_share.py (built only when asked for).
+add_executable(fake_cloudflared EXCLUDE_FROM_ALL tests/fake_cloudflared.cpp)

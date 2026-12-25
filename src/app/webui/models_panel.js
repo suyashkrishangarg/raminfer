@@ -417,7 +417,8 @@
     return lib.models.find(function (m) { return m.id.toLowerCase() === stem; }) || null;
   }
   function isDraft(name) { return /(^|\/)(dflash|mtp|draft|eagle\d?)[-_]/i.test(name) || /[-_](dflash|draft)[-_.]/i.test(name); }
-  function runsHere(r) { var a = (r.gguf || {}).architecture; return !a || lib.archs.indexOf(a) >= 0; }
+  function runsHere(r) { var a = (r.gguf || {}).architecture; return lib.any_arch || !a || lib.archs.indexOf(a) >= 0; }
+  function native(a) { return lib.archs.indexOf(a) >= 0; }
 
   function renderHub(tools, scroll) {
     tools.appendChild(searchBox('hq', hub.q, 'Search Hugging Face: qwen3.5, nanbeige, coder ...', function (v) {
@@ -434,7 +435,8 @@
     var only = el('input', {type: 'checkbox', id: 'ri-runs'});
     only.checked = hub.runsOnly;
     only.addEventListener('change', function () { hub.runsOnly = only.checked; render(); });
-    tools.appendChild(el('label', {for: 'ri-runs', class: 'ri-check'}, [only, 'Only models that run here']));
+    // With the llama.cpp fallback every model type runs, so there is nothing to filter.
+    if (!lib.any_arch) tools.appendChild(el('label', {for: 'ri-runs', class: 'ri-check'}, [only, 'Only models that run here']));
 
     if (hub.dl.some(active)) renderDownloads(scroll, false);
     if (!hub.results) {
@@ -457,7 +459,8 @@
     var g = r.gguf || {}, arch = g.architecture || '', ok = runsHere(r);
     var isOpen = !!hub.open[r.id], files = hub.files[r.id];
     var meta = el('div', {class: 'ri-meta'}, [
-      arch ? tag(ok ? 'Runs here' : 'Not supported yet', ok ? 'ri-ok' : 'ri-bad', 'Model type: ' + arch) : null,
+      arch ? tag(!ok ? 'Not supported yet' : native(arch) ? 'Runs here' : 'Runs on llama.cpp', ok ? 'ri-ok' : 'ri-bad',
+        'Model type: ' + arch + (ok && !native(arch) ? '. raminfer has no engine of its own for it yet, so it uses llama.cpp' : '')) : null,
       g.total ? tag(params(g.total) + ' parameters') : null,
       g.context_length ? tag(count(g.context_length) + ' context') : null,
       r.private ? tag('Private', 'ri-warn') : null,
@@ -494,7 +497,7 @@
         el('div', {class: 'ri-meta', style: 'margin-top:3px'}, [qn ? tag(qn) : null, tag(gb(f.size)),
           f === best && ok ? tag('Recommended', 'ri-ok', 'Q4_K_M: small, close to full quality') : null,
           isDraft(f.name) ? tag('Draft helper', '', 'A small helper that makes the main model faster (speculative decoding); not a chat model') : null,
-          bad ? tag('Format not supported yet', 'ri-bad') : null, have ? tag('Downloaded', 'ri-ok') : null])]);
+          bad ? (lib.any_arch ? tag('Runs on llama.cpp', 'ri-ok', 'raminfer has no kernels of its own for this weight format, so it uses llama.cpp') : tag('Format not supported yet', 'ri-bad')) : null, have ? tag('Downloaded', 'ri-ok') : null])]);
       var fitc = el('div', {class: 'ri-fitc'}, fit ? [el('div', {class: 'ri-fit ' + fit.cls, text: fit.text, title: fit.title}),
         el('div', {class: 'ri-bar', title: fit.title}, [el('div', {style: 'width:' + fit.pct + '%;background:var(--ri-' + fit.cls.slice(3) + 'c)'})])] : []);
       var b = el('span');

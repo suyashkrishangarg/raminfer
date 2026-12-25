@@ -1855,7 +1855,7 @@ template <typename GenFn, typename FnPtr>
 Result<void> emit_jit_fn(JitCodeArena& arena, GenFn&& gen, FnPtr& out_ptr) {
     auto r = arena.finalize_code(gen.getCode(), gen.getSize());
     if (!r) return r.error();
-    out_ptr = reinterpret_cast<FnPtr>(*r);
+    out_ptr = reinterpret_cast<FnPtr>(const_cast<void*>(*r));
     return {};
 }
 

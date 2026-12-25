@@ -7,6 +7,7 @@
 
 #include "core/types.hpp"
 #include "gpu_cuda/cuda_backend.hpp"
+#include "gpu_cuda/l2_prefetch.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -241,6 +242,7 @@ private:
 
     CUdeviceptr hidden_ = 0, xn_ = 0, proj_ = 0;
     CUdeviceptr buf_a_ = 0, buf_b_ = 0, buf_c_ = 0, buf_d_ = 0;
+    CUdeviceptr gdn_ctl_ = 0; // per (head, 16-token chunk) matrices of the chunked DeltaNet prompt path
     CUdeviceptr attn_split_ = 0, logits_ = 0, pos_ = 0;
     CUdeviceptr q8k_x_ = 0, q8k_d_ = 0;
     CUdeviceptr argmax_val_ = 0, argmax_idx_ = 0, argmax_out_ = 0;
@@ -261,6 +263,7 @@ private:
     CUfunction f_attn_ = nullptr, f_attn_prefill_ = nullptr, f_attn_split_ = nullptr, f_attn_comb_ = nullptr;
     CUfunction f_swiglu_ = nullptr, f_swiglu_q8k_ = nullptr, f_swiglu_split_ = nullptr, f_pack_qkv_ = nullptr;
     CUfunction f_argmax1_ = nullptr, f_argmax2_ = nullptr;
+    CUfunction f_conv_prompt_ = nullptr, f_conv_state_ = nullptr, f_gdn_ctl_ = nullptr, f_gdn_apply_ = nullptr;
     CUfunction f_conv_silu_ = nullptr, f_gdn_step_ = nullptr, f_gdn_norm_ = nullptr, f_gdn_norm_q8k_ = nullptr;
     CUfunction f_qk_partial_ = nullptr, f_mul_sig_ = nullptr, f_mul_sig_q8k_ = nullptr;
     CUfunction f_moe_shexp_add_ = nullptr, f_moe_gather_ = nullptr, f_moe_accum_ = nullptr;
@@ -306,6 +309,11 @@ private:
     void moe_push_front(int32_t idx, uint8_t tier);
     void moe_trim_prot();
     void moe_touch_slot(int32_t idx);
+
+    // Records the CUDA graph of slot gi if there is none yet, or again when the prefetch settings changed.
+    void build_graph(uint32_t gi, uint32_t m, uint32_t mode, bool long_ctx, uint32_t phase);
+    void drop_graph(uint32_t gi);
+    L2Prefetch pf_;
 
     bool has_gqa_split_ = false;
     bool graph_ok_ = false;

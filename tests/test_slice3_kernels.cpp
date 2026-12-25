@@ -786,6 +786,7 @@ bool test_nvfp4_kernels() {
                 gemv_nvfp4_rowpanel8_ref(packed_aos.data(), act, tk, ref.data() + tk * sh.rows, sh.cols, sh.rows);
             }
             double max_rel_f = 0.0;
+            std::vector<double> mags(M * sh.rows); // sum of |terms|: what float rounding error scales with
             for (size_t tk = 0; tk < M; ++tk) {
                 for (size_t r = 0; r < sh.rows; ++r) {
                     double acc = 0.0, mag = 0.0;
@@ -793,6 +794,7 @@ bool test_nvfp4_kernels() {
                         acc += double(wf[r * sh.cols + c]) * x[tk * sh.cols + c];
                         mag += std::fabs(double(wf[r * sh.cols + c]) * x[tk * sh.cols + c]);
                     }
+                    mags[tk * sh.rows + r] = mag;
                     const double rel = std::fabs(acc - ref[tk * sh.rows + r]) / (mag + 1e-6);
                     max_rel_f = (rel == rel) ? (std::max)(max_rel_f, rel) : 1e30;
                 }
@@ -815,11 +817,13 @@ bool test_nvfp4_kernels() {
                         float max_diff = 0.0f;
                         for (size_t i = 0; i < y.size(); ++i) {
                             const float diff = std::fabs(y[i] - ref[i]);
-                            const float tol = 1e-5f * (1.0f + std::fabs(ref[i]));
+                            // The kernel and the reference add the blocks in a different order, so the error follows
+                            // the size of the terms, not of the (possibly cancelled) result.
+                            const float tol = 1e-5f + 1e-6f * static_cast<float>(mags[i]);
                             if (!(diff <= tol)) {
                                 if (max_diff == 0.0f) {
-                                    std::fprintf(stderr, "  NVFP4 mismatch drl=%d cols=%zu rows=%zu M=%zu isa=%s(%d) nth=%d i=%zu got=%.9g ref=%.9g diff=%.3e\n",
-                                                 direct_rl ? 1 : 0, sh.cols, sh.rows, M, isa_tier_name(jk.tier), static_cast<int>(jk.tier), nth, i, y[i], ref[i], diff);
+                                    std::fprintf(stderr, "  NVFP4 mismatch drl=%d cols=%zu rows=%zu M=%zu isa=%s(%d) nth=%d i=%zu got=%.9g ref=%.9g diff=%.3e mag=%.3e\n",
+                                                 direct_rl ? 1 : 0, sh.cols, sh.rows, M, isa_tier_name(jk.tier), static_cast<int>(jk.tier), nth, i, y[i], ref[i], diff, mags[i]);
                                 }
                                 max_diff = (std::max)(max_diff, diff);
                             }

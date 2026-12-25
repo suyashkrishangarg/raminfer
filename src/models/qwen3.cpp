@@ -387,7 +387,7 @@ bool Qwen3Model::cuda_decode_ready() {
     d.head_dim = cfg_.head_dim;
     d.vocab = cfg_.vocab_size;
     d.max_ctx = run_cfg_.max_context;
-    d.max_prefill_batch = (std::max<uint32_t>)(cuda::CudaDenseDecoder::kMaxBatch, (std::min<uint32_t>)(run_cfg_.max_context, 256u));
+    d.max_prefill_batch = (std::max<uint32_t>)(cuda::CudaDenseDecoder::kMaxBatch, (std::min<uint32_t>)(run_cfg_.max_context, gpu_->cuda()->prefill_chunk()));
     d.rms_eps = cfg_.rms_eps;
     d.rope_inv_freq = rope_inv_freq_.data();
     d.output_norm = output_norm_;
