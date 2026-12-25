@@ -24,6 +24,7 @@ struct ServeOptions {
     std::string   dflash = "auto";   // DFlash block drafter (<base>-DFlash*.gguf or folder): auto, off or a path
     std::string   asr = "auto";      // speech-to-text model for /v1/audio/transcriptions: auto, off or a path
     uint32_t      cache_ram_mb = 2048; // other conversations' caches kept in RAM (0 = off)
+    std::string   engine = "auto";     // auto, native or llama.cpp (see EngineOptions)
     std::string   mmproj = "auto";     // vision projector for image input: auto, off or a path
     std::string   cache_type = "bf16";   // KV cache precision: bf16, q8_0, q4_0
     std::string   prompt_cache;          // persistent prompt cache folder (--prompt-cache; empty = off)

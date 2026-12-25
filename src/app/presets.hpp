@@ -38,6 +38,7 @@ struct ModelPreset {
     SamplingPreset thinking_exact, plain_exact;     // tools, code agents and forced formats
     SamplingPreset thinking_image, plain_image;     // the prompt has pictures
     std::string    source = "general defaults";
+    bool           known = false; // the table has this model family
 
     SamplingPreset pick(bool thinks, bool exact, bool images, const SamplingOverrides& o = {}) const;
 };

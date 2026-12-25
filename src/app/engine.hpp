@@ -75,6 +75,9 @@ struct EngineOptions {
     // base name, e.g. mmproj-Qwen3.5-0.8B-F16.gguf), "off", or a path. Loaded on the first image.
     std::string   mmproj = "auto";
     uint32_t      image_max_pixels = 768 * 768;
+    // "auto": raminfer's own engine, and llama.cpp for models it does not support (fallback.hpp); "native" or
+    // "llama.cpp": only that one.
+    std::string   engine = "auto";
 };
 
 // Text marking one image in a rendered prompt (Qwen3.5 template); place_images() expands it.
@@ -90,9 +93,13 @@ struct EngineResult {
     size_t draft_n = 0, draft_accepted = 0; // speculative decoding: tokens proposed / kept   // the model ended its turn (vs. hitting max tokens or a stop request)
 };
 
+class LlamaFallback;
+
 class ChatEngine {
 public:
     virtual ~ChatEngine() = default;
+    // Not null: the model runs on llama.cpp; send whole requests there instead of tokens to generate().
+    virtual LlamaFallback* fallback() { return nullptr; }
     virtual const Tokenizer& tokenizer() const = 0;
     virtual uint32_t context() const = 0;
     virtual std::string description() const = 0; // one line: family, load time, memory mode

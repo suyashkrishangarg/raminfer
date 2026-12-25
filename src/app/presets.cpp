@@ -20,6 +20,7 @@ ModelPreset card_preset(const std::string& arch, const std::string& name, uint64
     ModelPreset p;
     auto set = [&](const char* source, SamplingPreset think, SamplingPreset plain) {
         p.source = source;
+        p.known = true;
         p.thinking = p.thinking_exact = p.thinking_image = think;
         p.plain = p.plain_exact = p.plain_image = plain;
     };
@@ -50,6 +51,14 @@ ModelPreset card_preset(const std::string& arch, const std::string& name, uint64
     } else if (arch == "qwen3" || arch == "qwen3moe") {
         // Qwen/Qwen3-0.6B, -8B, -30B-A3B
         set("Qwen3 model card", {0.6f, 0.95f, 20}, {0.7f, 0.8f, 20});
+    }
+    // Families that run on the llama.cpp fallback; numbers from their generation_config.json.
+    else if (arch.starts_with("gemma")) {
+        // google/gemma-3-*-it: top_k 64, top_p 0.95 (temperature left at 1.0)
+        set("Gemma generation config", {1.0f, 0.95f, 64}, {1.0f, 0.95f, 64});
+    } else if (arch == "llama" && (name.find("llama-3") != std::string::npos || name.find("llama 3") != std::string::npos)) {
+        // meta-llama/Llama-3.1-8B-Instruct, Llama-3.2-1B-Instruct
+        set("Llama 3 generation config", {0.6f, 0.9f, 0}, {0.6f, 0.9f, 0});
     }
     // Ours, not the cards': a presence penalty fights the repeated names of code, JSON and tool calls.
     p.thinking_exact.presence_penalty = p.plain_exact.presence_penalty = 0.0f;

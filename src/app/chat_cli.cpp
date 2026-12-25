@@ -6,6 +6,7 @@
 // Ctrl+C stops the current reply; Ctrl+C at the prompt (or /exit) quits.
 
 #include "app/chat_cli.hpp"
+#include "app/fallback.hpp"
 
 #include "app/engine.hpp"
 #include "app/model_store.hpp"
@@ -139,6 +140,113 @@ void print_help(const Term& t) {
                 t.bold(), t.reset());
 }
 
+// The chat for a model that runs on llama.cpp: whole messages go to llama-server, which applies the model's own
+// template, instead of tokens to our engine.
+int run_fallback_chat(const ChatOptions& co, ChatEngine& engine, const Term& term) {
+    LlamaFallback& fb = *engine.fallback();
+    if (fb.embeds()) { std::fprintf(stderr, "This is an embedding model; it cannot chat. Use it with raminfer serve and /v1/embeddings.\n"); return 1; }
+    std::printf("%sType a message and press Enter. Commands:%s\n"
+                "  /think on|off      thinking, for models that have it\n"
+                "  /system <text>     set instructions for the assistant and start over\n"
+                "  /reset             forget the conversation\n"
+                "  /stats             show or hide speed after each answer\n"
+                "  /exit              quit (Ctrl+C at this prompt also quits)\n"
+                "  End a line with \\ to keep typing on the next line. Ctrl+C while it answers stops the answer.\n",
+                term.bold(), term.reset());
+    std::string system_text = co.system_prompt;
+    bool show_stats = co.show_stats;
+    std::optional<Reasoning> think = co.reasoning; // nothing: the model's own default
+    JsonArray msgs;
+    auto message = [](const char* role, const std::string& text) {
+        JsonObject m;
+        m["role"] = JsonValue{std::string(role)};
+        m["content"] = JsonValue{text};
+        return JsonValue{m};
+    };
+    auto reset = [&] { msgs.clear(); if (!system_text.empty()) msgs.push_back(message("system", system_text)); };
+    reset();
+    for (;;) {
+        std::printf("\n%s> %s", term.green(), term.reset());
+        std::fflush(stdout);
+        std::string text;
+        std::optional<std::string> line;
+        while ((line = read_line())) {
+            text += *line;
+            if (text.empty() || text.back() != '\\') break;
+            text.back() = '\n';
+            std::printf("%s. %s", term.green(), term.reset());
+            std::fflush(stdout);
+        }
+        if (!line && text.empty()) break;
+        const std::string t = trim(text);
+        if (t.empty()) continue;
+        if (t[0] == '/') {
+            if (t == "/exit" || t == "/quit" || t == "/bye") break;
+            if (t == "/reset" || t == "/clear") { reset(); std::printf("(conversation cleared)\n"); }
+            else if (t == "/stats") { show_stats = !show_stats; std::printf("(speed display %s)\n", show_stats ? "on" : "off"); }
+            else if (t.starts_with("/system")) { system_text = trim(t.substr(7)); reset(); std::printf("(new instructions set; conversation cleared)\n"); }
+            else if (t.starts_with("/think")) {
+                Reasoning r;
+                const std::string a = trim(t.substr(6));
+                if (a == "on") { think = Reasoning::Medium; std::printf("(thinking on)\n"); }
+                else if (parse_reasoning(a, r)) { think = r; std::printf("(thinking %s)\n", reasoning_name(r)); }
+                else std::printf("Use /think on or /think off\n");
+            }
+            else std::printf("That command is not available for a model that runs on llama.cpp.\n");
+            continue;
+        }
+        msgs.push_back(message("user", t));
+        JsonObject body;
+        if (co.max_tokens) body["max_tokens"] = JsonValue{static_cast<int64_t>(co.max_tokens)};
+        if (co.seed_given) body["seed"] = JsonValue{static_cast<int64_t>(co.sampling.seed)};
+        if (think) {
+            JsonObject kw;
+            kw["enable_thinking"] = JsonValue{*think != Reasoning::Off};
+            body["chat_template_kwargs"] = JsonValue{kw};
+            body["reasoning_effort"] = JsonValue{std::string(*think == Reasoning::Off ? "none" : reasoning_name(*think))};
+        }
+        fallback_sampling(body, engine.preset(), co.overrides, think.value_or(default_reasoning(engine.style(), engine.template_traits())) != Reasoning::Off);
+        bool in_think = false;
+        std::printf("\n");
+        Result<FallbackReply> r = fail("");
+        for (;;) {
+            body["messages"] = JsonValue{msgs};
+            g_generating.store(true);
+            r = fb.chat(body, [&](const FallbackDelta& d) {
+                if (!d.thinking.empty()) {
+                    if (!in_think) { std::printf("%s(thinking) ", term.dim()); in_think = true; }
+                    std::printf("%s", d.thinking.c_str());
+                }
+                if (!d.content.empty()) {
+                    if (in_think) { std::printf("%s\n\n", term.reset()); in_think = false; }
+                    std::fwrite(d.content.data(), 1, d.content.size(), stdout);
+                }
+                std::fflush(stdout);
+                return true;
+            });
+            g_generating.store(false);
+            // Too long for the context: forget the oldest question and answer, then try again.
+            const size_t first = system_text.empty() ? 0 : 1;
+            if (r || r.error().message.find("context") == std::string::npos || msgs.size() < first + 3) break;
+            msgs.erase(msgs.begin() + static_cast<ptrdiff_t>(first), msgs.begin() + static_cast<ptrdiff_t>(first) + 2);
+            std::printf("%s(the conversation filled the memory window; the oldest messages were dropped)%s\n", term.dim(), term.reset());
+        }
+        std::printf("%s\n", term.reset());
+        if (!r) {
+            std::fprintf(stderr, "Error: %s\n", r.error().message.c_str());
+            msgs.pop_back();
+            continue;
+        }
+        if (r->finish == "length") std::printf("%s(stopped at the answer limit)%s\n", term.dim(), term.reset());
+        if (show_stats && !r->cut)
+            std::printf("%s[%zu tokens, %.1f tokens/s | read %zu new prompt tokens at %.1f tokens/s | llama.cpp]%s\n", term.dim(), r->output_tokens,
+                        r->decode_ms > 0 ? 1000.0 * static_cast<double>(r->output_tokens) / r->decode_ms : 0.0, r->prompt_tokens - r->cached_tokens,
+                        r->prompt_ms > 0 ? 1000.0 * static_cast<double>(r->prompt_tokens - r->cached_tokens) / r->prompt_ms : 0.0, term.reset());
+        msgs.push_back(message("assistant", r->text));
+    }
+    return 0;
+}
+
 } // namespace
 
 bool launched_from_explorer() {
@@ -189,6 +297,12 @@ int run_chat(const ChatOptions& co) {
     }
     std::unique_ptr<ChatEngine> engine = std::move(*er);
     g_engine.store(engine.get());
+    if (engine->fallback()) {
+        std::printf("%s%s%s\n", term.dim(), engine->description().c_str(), term.reset());
+        const int rc = run_fallback_chat(co, *engine, term);
+        g_engine.store(nullptr);
+        return rc;
+    }
     const Tokenizer& tok = engine->tokenizer();
     const ChatStyle style = engine->style();
 
@@ -433,6 +547,7 @@ int cmd_chat(int argc, char** argv, ChatOptions co) {
         }
         else if (a == "--speculate") co.engine.speculate = true;
         else if ((a == "--draft" || a == "-md") && i + 1 < argc) co.engine.draft = argv[++i];
+        else if (a == "--engine" && i + 1 < argc) co.engine.engine = argv[++i];
         else if (a == "--no-draft") co.engine.draft = "off";
         else if ((a == "--mmproj" || a == "-mm") && i + 1 < argc) co.engine.mmproj = argv[++i];
         else if ((a == "--cache-type" || a == "-ctk" || a == "-ctv") && i + 1 < argc) co.engine.cache_type = argv[++i];
@@ -448,7 +563,7 @@ int cmd_chat(int argc, char** argv, ChatOptions co) {
         else if (a == "-h" || a == "--help") {
             std::printf("raminfer chat [-m model] [--think off|low|medium|high] [--system \"instructions\"]\n"
                         "                [--temp X] [--top-p X] [--top-k N] [--min-p X] [--seed N] [-n TOKENS]\n"
-                        "                [--ctx TOKENS] [-t threads] [--gpu auto|cuda|vk|off] [--stats] [--no-color]\n"
+                        "                [--ctx TOKENS] [-t threads] [--gpu auto|cuda|vk|off] [--stats] [--no-color] [--engine auto|native|llama.cpp]\n"
                         "                [--draft auto|off|FILE] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH]\n"
                         "                [--lora FILE[:scale]] (repeat for several adapters)\n"
                         "Without -m it uses the model in the 'models' folder (or asks which one).\n"

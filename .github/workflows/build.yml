@@ -43,6 +43,7 @@ jobs:
           build\test_inkling2.exe || exit /b 1
           build\test_asr.exe || exit /b 1
           build\test_presets.exe || exit /b 1
+          build\test_fallback.exe || exit /b 1
       - uses: actions/cache@v4
         with:
           path: models
@@ -129,6 +130,7 @@ jobs:
           ./build/test_inkling2
           ./build/test_asr
           ./build/test_presets
+          ./build/test_fallback
       - uses: actions/cache@v4
         with:
           path: models

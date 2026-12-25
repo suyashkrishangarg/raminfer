@@ -47,6 +47,16 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSE
 WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+## llama.cpp server, downloaded when needed (https://github.com/ggml-org/llama.cpp)
+
+Not part of the raminfer download. For a model that raminfer's own engine cannot run, raminfer downloads the unmodified
+release b13712 of llama.cpp from its GitHub page and runs its `llama-server` as a separate program. llama.cpp has the
+same MIT license as its web UI below (Copyright (c) 2023-2026 The ggml authors).
+
+On computers with an NVIDIA card, llama.cpp's release also supplies NVIDIA CUDA runtime libraries (`cudart-...`). They
+are NVIDIA's property and are covered by the NVIDIA CUDA Toolkit End User License Agreement
+(https://docs.nvidia.com/cuda/eula/).
+
 ## llama.cpp web UI ("Llama Chat") (https://github.com/ggml-org/llama.cpp, `ui/apps/chat`)
 
 The chat page served by `raminfer web` / `serve` is llama.cpp's prebuilt web UI, unmodified

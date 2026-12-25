@@ -174,8 +174,9 @@ raminfer pull unsloth/Qwen3.5-4B-GGUF:Q8_0
 ```
 
 Without `:...` it picks `Q4_K_M` (a good balance of size and quality). If the name does not match a file, it lists
-the files the page has. The model must be a GGUF file of a kind this program supports
-(see [Supported models](#supported-models-and-formats)).
+the files the page has. The model must be a GGUF file. The kinds under
+[Supported models](#supported-models-and-formats) run on raminfer's own engine; others
+[run on llama.cpp](#models-that-run-on-llamacpp).
 
 **Private and gated models.** Some models are private (only their owner's account can see them) or *gated* (their
 page asks you to accept terms first). For these, sign in once with a Hugging Face access token:
@@ -245,13 +246,49 @@ Enter. To pick one directly: `raminfer chat -m models\Qwen3.5-4B-Q4_K_M.gguf`.
   its normal level and High thinks longest. Models that read experts from the disk like this decode on the fast cores only
   (Qwen4 3.54 vs 2.85 t/s with the slow cores helping); `RI_DECODE_ECORES=1` brings them back.
 - **Weight formats:** `Q8_0`, `Q4_0`, `Q4_K`, `Q5_K`, `Q6_K`, `IQ4_XS`, `IQ4_NL`, `NVFP4`, `PQ2_0`, `PTQ1_0`,
-  `F32`/`BF16`. Not yet: other `IQ*` types, `Q2_K`, `Q3_K`.
+  `F32`/`BF16`. Other `IQ*` types, `Q2_K`, `Q3_K` and the like [run on llama.cpp](#models-that-run-on-llamacpp).
 - **Split files:** a model published in parts (`name-00001-of-00002.gguf`, `…-00002-of-00002.gguf`) is joined
   automatically when you `pack` (or first open) part 1; keep all parts in the same folder.
 - **Pictures:** Qwen3.5 dense models with their Qwen3-VL vision projector (`mmproj-*.gguf`,
   `clip.projector_type = qwen3vl_merger`, F16/BF16/F32), tested with the 0.8B and 2B projectors.
 - **CPU:** x86-64 with AVX2 + FMA + F16C. AVX-VNNI (Intel 12th gen and newer) is used automatically.
 - **OS:** Windows 11 (native `IoRing` I/O), Windows 10 (overlapped I/O fallback), Linux x86-64.
+
+### Models that run on llama.cpp
+
+When raminfer has no engine of its own for a model's type (Gemma, Llama, Mistral, Phi, ...) or for its weight format
+(`Q3_K_M`, `Q2_K`, ...), it runs the `.gguf` file on [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT license,
+fixed version b13712). `chat`, `web` and `serve` work as usual. A note at the start says that the model runs on
+llama.cpp and why; raminfer's own speedups do not apply to it.
+
+**The first time**, raminfer downloads that llama.cpp build from its GitHub release and checks it against a SHA-256
+built into raminfer. A file that does not match is deleted and not run. Later starts need no internet.
+
+| Your computer | Build | Download |
+|---|---|---|
+| NVIDIA card | `cuda13` or `cuda12`, by driver version | 620–840 MB (includes NVIDIA's runtime files) |
+| another graphics card | `vulkan` | about 30 MB |
+| none, or `--gpu off` | `cpu` | about 30 MB |
+
+| Setting | Meaning |
+|---|---|
+| `--engine auto` (default) | raminfer's own engine when it can run the model, else llama.cpp |
+| `--engine native` | never use llama.cpp: stop with a message instead |
+| `--engine llama.cpp` | always use llama.cpp, for example to compare the two |
+| `RAMINFER_LLAMA_BUILD` (environment variable) | choose the build: `cuda13`, `cuda12`, `vulkan` or `cpu` |
+| `RAMINFER_LLAMA_SERVER` (environment variable) | full path of your own `llama-server`: used as it is, no download and no check |
+| `RAMINFER_CACHE` (environment variable) | where the build and its logs are kept; default `%LOCALAPPDATA%\raminfer`, Linux `~/.cache/raminfer`. You can delete this folder at any time |
+
+It runs as a separate program that only this computer can reach, on a random port with a random key, and closes with
+raminfer.
+
+**Different on llama.cpp:**
+
+- `--speculate`, `--draft`, `--mtp-head`, `--dflash`, `--prompt-cache` and `--parallel` have no effect.
+- Terminal chat has no `/image` and `/save`. The server cannot save conversations (`/slots`).
+- `/v1/embeddings` works only with embedding models (such as `bge-small`), and those cannot chat.
+- Only `chat`, `web` and `serve` use it. `run`, `bench` and `pack` need a model raminfer's own engine has.
+- It needs the original `.gguf` file, not a `.packed` one.
 
 ## Installer options
 
@@ -357,6 +394,7 @@ several give a numbered list.
 | `--mmproj auto\|off\|<file>` | `auto` | vision file for pictures. `auto` looks next to the model and in `models/vision/` for an `mmproj*.gguf` whose name contains the model's name without its quantization (`Qwen3.5-4B` for `Qwen3.5-4B-Q4_K_M.gguf`) |
 | `--cache-type bf16\|q8_0\|q4_0` | `bf16` | how the conversation memory is stored; `q8_0` / `q4_0` use about half / a third of the memory, see [Longer conversations in less memory](#longer-conversations-in-less-memory) |
 | `--lora <file>[:scale]` | none | add a LoRA adapter (a small add-on file that changes the model's style or skills), see [LoRA adapters](#lora-adapters). Repeat for several |
+| `--engine auto\|native\|llama.cpp` | `auto` | which engine runs the model, see [Models that run on llama.cpp](#models-that-run-on-llamacpp). Also for `web` and `serve` |
 | `--stats` / `--no-color` | stats on, color on | speed line after each reply / plain output |
 
 ### Recommended settings are already on
@@ -696,9 +734,10 @@ memory are marked. A filter box at the top narrows the list.
   for it in the taskbar.
 
 **Discover** searches Hugging Face live as you type. Sort with **Popular**, **Trending**, **Newest** or **Most liked**.
-**Only models that run here** (on by default) hides models of a type raminfer cannot run yet. Each result shows:
+Each result shows:
 
-- **Runs here**, its size in parameters and its context length;
+- **Runs here** (raminfer's own engine) or **Runs on llama.cpp** (see
+  [Models that run on llama.cpp](#models-that-run-on-llamacpp)), its size in parameters and its context length;
 - **Private** or **Gated** when that applies;
 - downloads, likes and when it was last updated.
 
@@ -708,7 +747,7 @@ memory are marked. A filter box at the top narrows the list.
 - a bar comparing its size with this computer's memory: **Fits in memory**, **Tight fit** or **Bigger than memory**;
 - **Recommended** on the smallest Q4_K_M that fits;
 - **Draft helper** on files that only speed up another model (not chat models);
-- **Format not supported yet** for quantizations raminfer cannot run.
+- **Runs on llama.cpp** for quantizations raminfer's own engine does not have.
 
 **Download** fetches the file into the `models` folder. **Downloads** shows the progress. Cancel stops a download,
 and Resume continues where it stopped. The download includes the model's vision file and, for Qwen3.5 4B and larger,
