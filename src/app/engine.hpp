@@ -7,6 +7,7 @@
 //   ReplyParser    splits the streamed reply into "thinking" and "answer" text, holding back half-finished
 //                  UTF-8 characters so every piece it returns is valid UTF-8.
 
+#include "app/presets.hpp"
 #include "core/json_min.hpp"
 #include "core/sampling.hpp"
 #include "core/types.hpp"
@@ -47,7 +48,7 @@ TemplateTraits detect_template_traits(ChatStyle style, const std::string& tmpl);
 
 struct EngineOptions {
     std::wstring  model_path;
-    uint32_t      max_context = 4096;
+    uint32_t      max_context = 4096; // 0 = what the model and this computer allow (auto_context)
     uint32_t      threads = 0;
     IsaTier       max_isa = IsaTier::AVX10_2;
     Qwen35MemMode mem_mode = Qwen35MemMode::Auto;
@@ -140,6 +141,8 @@ public:
     const std::string& chat_template() const { return chat_template_; } // the GGUF's Jinja template (for clients)
     const TemplateTraits& template_traits() const { return traits_; }
     uint64_t file_bytes() const { return file_bytes_; }
+    const ModelPreset& preset() const { return preset_; } // recommended sampling settings
+    void set_preset(ModelPreset p) { preset_ = std::move(p); }
     bool is_end_token(int32_t id) const;
 
 protected:
@@ -147,6 +150,7 @@ protected:
     std::string arch_;
     std::string chat_template_;
     TemplateTraits traits_;
+    ModelPreset preset_;
     uint64_t file_bytes_ = 0;
     void set_file_info(const std::wstring& path, const std::string& tmpl);
 };
@@ -175,6 +179,10 @@ struct ChatMessage {
 enum class Reasoning { Off, Low, Medium, High };
 bool parse_reasoning(std::string_view s, Reasoning& out);
 const char* reasoning_name(Reasoning r);
+// What the model's own template does when nobody asks: off, or its usual level. reasoning_on(): the level a plain
+// "thinking on" means.
+Reasoning reasoning_on(ChatStyle style, const TemplateTraits& tr);
+Reasoning default_reasoning(ChatStyle style, const TemplateTraits& tr);
 
 // Whole conversation -> prompt text, ending where the assistant's reply starts. `tools` are OpenAI tool
 // definitions ({"type": "function", "function": {name, description, parameters}}), put in the prompt the way

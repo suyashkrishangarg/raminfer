@@ -327,6 +327,7 @@ struct ServerState {
     bool allow_switch = true;
     bool local_only = true; // listening on this computer only (127.0.0.1): models may be loaded by path
     std::string slot_save_path;
+    SamplingOverrides sampling; // --temp etc.: for requests that do not say
     // Readers on connection threads (/props, /v1/models, ...) hold it shared; a model switch holds it
     // exclusively, so nobody uses a model while it is being replaced.
     std::shared_mutex model_mu;
@@ -384,9 +385,8 @@ Result<std::string> request_grammar(const JsonValue& body) {
 
 // Thinking requested by the client; otherwise what the model's own template does by default.
 Reasoning request_reasoning(const JsonValue& body, ChatStyle style, const TemplateTraits& tr) {
-    // "Thinking on" without a level: Bonsai's template means its xhigh effort, the others have one level.
-    const Reasoning on = tr.effort_instructions ? Reasoning::High : style == ChatStyle::Qwen4 ? Reasoning::Medium : Reasoning::Low;
-    Reasoning r = (style == ChatStyle::Inkling) ? Reasoning::High : tr.think_by_default ? on : Reasoning::Off;
+    const Reasoning on = reasoning_on(style, tr);
+    Reasoning r = default_reasoning(style, tr);
     if (const JsonValue* kw = body.get("chat_template_kwargs")) {
         if (const JsonValue* et = kw->get("enable_thinking"); et && et->as_bool())
             r = *et->as_bool() ? (r == Reasoning::Off ? on : r) : Reasoning::Off;
@@ -401,6 +401,26 @@ Reasoning request_reasoning(const JsonValue& body, ChatStyle style, const Templa
     if (eff == "minimal") r = Reasoning::Low;
     else if (!eff.empty()) { Reasoning x; if (parse_reasoning(eff, x)) r = x; }
     return r;
+}
+
+// The sampling values a request states itself.
+SamplingOverrides request_sampling(const JsonValue& body) {
+    SamplingOverrides o;
+    auto num = [&](const char* key, std::optional<float>& out) { if (has_num(body, key)) out = static_cast<float>(get_num(body, key, 0)); };
+    num("temperature", o.temperature);
+    num("top_p", o.top_p);
+    num("min_p", o.min_p);
+    num("presence_penalty", o.presence_penalty);
+    num("repeat_penalty", o.repeat_penalty);
+    if (has_num(body, "top_k")) o.top_k = static_cast<uint32_t>((std::max)(0.0, get_num(body, "top_k", 0)));
+    return o;
+}
+
+// The reply must follow a format (JSON mode, a schema or a grammar).
+bool wants_format(const JsonValue& body) {
+    if (body.get("grammar") || body.get("json_schema")) return true;
+    const JsonValue* rf = body.get("response_format");
+    return rf && get_str(*rf, "type") != "" && get_str(*rf, "type") != "text";
 }
 
 // Output format of a generation request. The Ollama endpoints are translated into the OpenAI request shape
@@ -671,16 +691,24 @@ void handle_generate_on(SOCKET s, ServerState& st, const JsonValue& body, bool c
     }
 
     SamplerParams sp;
-    sp.temperature = static_cast<float>(get_num(body, "temperature", chat ? 0.7 : 0.0));
-    sp.top_p = static_cast<float>(get_num(body, "top_p", chat ? 0.8 : 0.95));
-    sp.top_k = static_cast<uint32_t>(get_num(body, "top_k", chat ? 20 : 40));
-    sp.min_p = static_cast<float>(get_num(body, "min_p", chat ? 0.0 : 0.05));
+    if (chat) { // the request's values, then the serve flags, then the model's recommended settings
+        const SamplingPreset p = engine.preset().pick(reasoning != Reasoning::Off, !tools.empty() || wants_format(body),
+                                                      !images.empty(), request_sampling(body).over(st.sampling));
+        sp.temperature = p.temperature; sp.top_p = p.top_p; sp.top_k = p.top_k; sp.min_p = p.min_p;
+        sp.presence_penalty = p.presence_penalty; sp.repeat_penalty = p.repeat_penalty;
+    } else {
+        const SamplingOverrides o = request_sampling(body).over(st.sampling);
+        sp.temperature = o.temperature.value_or(0.0f);
+        sp.top_p = o.top_p.value_or(0.95f);
+        sp.top_k = o.top_k.value_or(40);
+        sp.min_p = o.min_p.value_or(0.05f);
+        sp.presence_penalty = o.presence_penalty.value_or(0.0f);
+        sp.repeat_penalty = o.repeat_penalty.value_or(1.0f);
+    }
     sp.seed = has_num(body, "seed") ? static_cast<uint64_t>(get_num(body, "seed", 0))
                                     : static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
     // Repetition control (llama-server / OpenAI names; llama.cpp's web page sends these from its settings).
-    sp.repeat_penalty = static_cast<float>(get_num(body, "repeat_penalty", 1.0));
     sp.repeat_last_n = static_cast<int32_t>(get_num(body, "repeat_last_n", get_num(body, "penalty_last_n", 64)));
-    sp.presence_penalty = static_cast<float>(get_num(body, "presence_penalty", 0.0));
     sp.frequency_penalty = static_cast<float>(get_num(body, "frequency_penalty", 0.0));
     sp.dry_multiplier = static_cast<float>(get_num(body, "dry_multiplier", 0.0));
     sp.dry_base = static_cast<float>(get_num(body, "dry_base", 1.75));
@@ -1209,8 +1237,12 @@ std::string props_json(const ServerState& st) {
     const std::string n_ctx = std::to_string(e.context());
     const bool inkling = e.style() == ChatStyle::Inkling;
     const bool levels = inkling || e.style() == ChatStyle::Qwen4; // the UI's Low / Medium / High pick an effort
-    std::string j = "{\"default_generation_settings\":{\"params\":{\"temperature\":0.7,\"top_k\":20,\"top_p\":0.8,"
-                    "\"min_p\":0.0,\"max_tokens\":-1,\"n_predict\":-1,\"stream\":false,"
+    const SamplingPreset sp = e.preset().pick(default_reasoning(e.style(), e.template_traits()) != Reasoning::Off, false, false, st.sampling);
+    char params[256];
+    std::snprintf(params, sizeof(params), "\"temperature\":%.4g,\"top_k\":%u,\"top_p\":%.4g,\"min_p\":%.4g,"
+                  "\"presence_penalty\":%.4g,\"repeat_penalty\":%.4g,", sp.temperature, sp.top_k, sp.top_p, sp.min_p,
+                  sp.presence_penalty, sp.repeat_penalty);
+    std::string j = std::string("{\"default_generation_settings\":{\"params\":{") + params + "\"max_tokens\":-1,\"n_predict\":-1,\"stream\":false,"
                     "\"samplers\":[\"top_k\",\"top_p\",\"min_p\",\"temperature\"],\"reasoning_format\":\"auto\"},"
                     "\"n_ctx\":" + n_ctx + "},";
     j += "\"total_slots\":1,\"model_alias\":\"" + json_escape(st.model_id) + "\",\"model_path\":\"" +
@@ -2137,6 +2169,7 @@ int run_server(const ServeOptions& opt) {
     }
     ServerState st;
     st.asr_option = opt.asr;
+    st.sampling = opt.sampling;
     st.threads = opt.threads;
     st.owned = std::move(*er);
     st.engine = st.owned.get();
@@ -2205,6 +2238,7 @@ int cmd_serve(int argc, char** argv, bool web) {
         else if (a == "--port") o.port = static_cast<uint16_t>(std::atoi(next()));
         else if (a == "--ctx" || a == "-c") o.max_context = static_cast<uint32_t>(std::atoi(next()));
         else if (a == "-t" || a == "--threads") o.threads = static_cast<uint32_t>(std::atoi(next()));
+        else if (i + 1 < argc && o.sampling.parse_flag(a, argv[i + 1])) ++i;
         else if (a == "--isa") { const std::string v = next(); o.max_isa = (v == "avx2") ? IsaTier::AVX2_FMA_F16C : (v == "avx_vnni" ? IsaTier::AVX_VNNI : IsaTier::AVX10_2); }
         else if (a == "--mem-mode") { const std::string v = next(); o.mem_mode = v == "ram" ? Qwen35MemMode::RamOnly : v == "hybrid" ? Qwen35MemMode::HybridMap : v == "stream" ? Qwen35MemMode::StreamIoRing : Qwen35MemMode::Auto; }
         else if (a == "--gpu") { if (!vk::parse_gpu_mode(next(), o.gpu_mode)) { std::fprintf(stderr, "--gpu takes auto|cuda|vk|off\n"); return 1; } }
@@ -2234,7 +2268,8 @@ int cmd_serve(int argc, char** argv, bool web) {
         else if (a == "--no-switch") o.allow_switch = false;
         else if (a == "--slot-save-path") o.slot_save_path = next();
         else if (a == "-h" || a == "--help") {
-            std::printf("raminfer %s [-m model] [--host 127.0.0.1] [--port 8080] [--ctx 4096] [-t threads]\n"
+            std::printf("raminfer %s [-m model] [--host 127.0.0.1] [--port 8080] [--ctx TOKENS] [-t threads]\n"
+                        "               [--temp X] [--top-p X] [--top-k N] [--min-p X] [--presence-penalty X] [--repeat-penalty X] (defaults: the model's recommended values)\n"
                         "               [--gpu auto|cuda|vk|off] [--speculate] [--draft auto|off|PATH] [--cache-ram MB] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH] [--asr auto|off|PATH] [--parallel N] [--pooling mean|last] [--alias name] [--%s] [--no-switch]\n"
                         "Without -m it uses the model in the 'models' folder (or asks which one).\n"
                         "A request naming another model in the 'models' folder (\"model\": \"Qwen3.5-2B-Q8_0\" or\n"

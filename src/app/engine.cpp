@@ -46,9 +46,21 @@ uint64_t available_ram_bytes() {
 #endif
 }
 
+uint64_t total_ram_bytes() {
+#ifdef _WIN32
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    return GlobalMemoryStatusEx(&ms) ? ms.ullTotalPhys : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGESIZE);
+    return (pages > 0 && page > 0) ? static_cast<uint64_t>(pages) * static_cast<uint64_t>(page) : 0;
+#endif
+}
+
 struct ModelHeader {
     std::string arch = "qwen3";
     std::string chat_template;
+    GGUFFile    gguf;
 };
 
 Result<ModelHeader> read_header(const std::wstring& path) {
@@ -63,6 +75,7 @@ Result<ModelHeader> read_header(const std::wstring& path) {
     ModelHeader h;
     h.arch = gf->get_str("general.architecture").value_or("qwen3");
     h.chat_template = gf->get_str("tokenizer.chat_template").value_or("");
+    h.gguf = std::move(*gf);
     return h;
 }
 
@@ -799,19 +812,45 @@ bool ChatEngine::is_end_token(int32_t id) const {
     return id == t.eos_id() || (t.im_end_id() >= 0 && id == t.im_end_id());
 }
 
-Result<std::unique_ptr<ChatEngine>> load_chat_engine(const EngineOptions& opt) {
-    auto h = read_header(opt.model_path);
+Reasoning reasoning_on(ChatStyle style, const TemplateTraits& tr) {
+    // "Thinking on" without a level: Bonsai's template means its xhigh effort, the others have one level.
+    return tr.effort_instructions ? Reasoning::High : style == ChatStyle::Qwen4 ? Reasoning::Medium : Reasoning::Low;
+}
+
+Reasoning default_reasoning(ChatStyle style, const TemplateTraits& tr) {
+    if (style == ChatStyle::Inkling) return Reasoning::High;
+    return tr.think_by_default ? reasoning_on(style, tr) : Reasoning::Off;
+}
+
+Result<std::unique_ptr<ChatEngine>> load_chat_engine(const EngineOptions& user_opt) {
+    auto h = read_header(user_opt.model_path);
     if (!h) return h.error();
+    EngineOptions opt = user_opt;
+    if (opt.max_context == 0) {
+        AutoContextInput in;
+        in.ram_bytes = static_cast<uint64_t>(total_ram_bytes());
+        in.file_bytes = h->gguf.file_bytes;
+        std::error_code ec;
+        if (const auto n = std::filesystem::file_size(std::filesystem::path(opt.model_path), ec); !ec) in.file_bytes = n;
+        if (opt.gpu_mode == vk::GpuMode::Auto || opt.gpu_mode == vk::GpuMode::Cuda) in.vram_bytes = cuda_total_vram();
+        in.kv_elem_bytes = opt.cache_type == "q8_0" ? 1.125 : opt.cache_type == "q4_0" ? 0.625 : 2.0;
+        opt.max_context = auto_context(h->gguf, in);
+    }
+    auto finish = [&](std::unique_ptr<ChatEngine> e) -> Result<std::unique_ptr<ChatEngine>> {
+        const bool thinks = default_reasoning(e->style(), e->template_traits()) != Reasoning::Off;
+        e->set_preset(model_preset(h->gguf, narrow_name(opt.model_path), thinks));
+        return e;
+    };
     if (h->arch == "inkling2" || h->arch == "inkling2_loop") {
         auto e = std::make_unique<InklingEngine>();
         if (auto r = e->load(opt, h->arch, h->chat_template); !r) return r.error();
-        return std::unique_ptr<ChatEngine>(std::move(e));
+        return finish(std::move(e));
     }
     if (h->arch == "qwen3" || h->arch == "qwen35" || h->arch == "qwen3moe" || h->arch == "qwen35moe" || h->arch == "nanbeige" ||
         h->arch == "qwen4exp") {
         auto e = std::make_unique<QwenEngine>();
         if (auto r = e->load(opt, h->arch, h->chat_template); !r) return r.error();
-        return std::unique_ptr<ChatEngine>(std::move(e));
+        return finish(std::move(e));
     }
     return fail("Unsupported model architecture '" + h->arch + "' (supported: qwen3, qwen35, qwen3moe, qwen35moe, qwen4exp, nanbeige, inkling2)");
 }

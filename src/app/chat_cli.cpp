@@ -1,6 +1,6 @@
 // Interactive chat in the terminal (like llama-cli's conversation mode).
 //
-//   raminfer chat [-m model] [--think off|low|medium|high] [--system "..."] [--temp 0.7] [-n 2048] [--ctx 4096]
+//   raminfer chat [-m model] [--think off|low|medium|high] [--system "..."] [--temp X] [-n TOKENS] [--ctx TOKENS]
 //
 // The conversation is kept as the exact token history, so each new turn only computes the new tokens.
 // Ctrl+C stops the current reply; Ctrl+C at the prompt (or /exit) quits.
@@ -195,7 +195,10 @@ int run_chat(const ChatOptions& co) {
     std::printf("%s%s%s\n", term.dim(), engine->description().c_str(), term.reset());
     print_help(term);
 
-    Reasoning reasoning = co.reasoning;
+    Reasoning reasoning = co.reasoning.value_or(default_reasoning(style, engine->template_traits()));
+    if (!co.reasoning && reasoning != Reasoning::Off)
+        std::printf("%sThis model thinks before it answers, as its makers recommend. /think off gives quicker answers.%s\n",
+                    term.dim(), term.reset());
     std::string system_text = co.system_prompt;
     bool show_stats = co.show_stats;
     std::vector<int32_t> history;           // the conversation so far; each image is one <|image_pad|> here
@@ -342,7 +345,14 @@ int run_chat(const ChatOptions& co) {
                 continue;
             }
         }
-        const size_t max_new = (std::min)(static_cast<size_t>(co.max_tokens), static_cast<size_t>(ctx) - ids.size() - 1);
+        const size_t limit = co.max_tokens ? co.max_tokens : reasoning == Reasoning::Off ? 2048u : ctx;
+        const size_t max_new = (std::min)(limit, static_cast<size_t>(ctx) - ids.size() - 1);
+        {
+            const SamplingPreset s = engine->preset().pick(reasoning != Reasoning::Off, sp.grammar != nullptr,
+                                                           !conv_images.empty() || !pending_images.empty(), co.overrides);
+            sp.temperature = s.temperature; sp.top_p = s.top_p; sp.top_k = s.top_k; sp.min_p = s.min_p;
+            sp.presence_penalty = s.presence_penalty; sp.repeat_penalty = s.repeat_penalty;
+        }
 
         // With a grammar, the thinking stays free text; the grammar starts with the answer.
         if (sp.grammar)
@@ -407,15 +417,14 @@ int cmd_chat(int argc, char** argv, ChatOptions co) {
         if (a == "-m" || a == "--model") co.model_path = next();
         else if (a == "--system" || a == "-sys") co.system_prompt = next();
         else if (a == "--think" || a == "--reasoning") {
-            if (!parse_reasoning(next(), co.reasoning)) { std::fprintf(stderr, "--think takes off|low|medium|high\n"); return 1; }
+            Reasoning r;
+            if (parse_reasoning(next(), r)) co.reasoning = r;
+            else { std::fprintf(stderr, "--think takes off|low|medium|high\n"); return 1; }
         }
         else if (a == "-n" || a == "--n-predict") co.max_tokens = static_cast<uint32_t>(std::atoi(next()));
         else if (a == "--ctx" || a == "-c") co.engine.max_context = static_cast<uint32_t>(std::atoi(next()));
         else if (a == "-t" || a == "--threads") co.engine.threads = static_cast<uint32_t>(std::atoi(next()));
-        else if (a == "--temp") co.sampling.temperature = static_cast<float>(std::atof(next()));
-        else if (a == "--top-k") co.sampling.top_k = static_cast<uint32_t>(std::atoi(next()));
-        else if (a == "--top-p") co.sampling.top_p = static_cast<float>(std::atof(next()));
-        else if (a == "--min-p") co.sampling.min_p = static_cast<float>(std::atof(next()));
+        else if (i + 1 < argc && co.overrides.parse_flag(a, argv[i + 1])) ++i;
         else if (a == "--seed") { co.sampling.seed = std::strtoull(next(), nullptr, 10); co.seed_given = true; }
         else if (a.rfind("--", 0) == 0 && i + 1 < argc && apply_sampling_flag(a, argv[i + 1], co.sampling)) ++i;
         else if (std::string gerr; const int gr = apply_grammar_flag(a, i + 1 < argc ? argv[i + 1] : nullptr, co.sampling, gerr)) {
@@ -438,11 +447,13 @@ int cmd_chat(int argc, char** argv, ChatOptions co) {
         else if (a == "--gpu") { if (!vk::parse_gpu_mode(next(), co.engine.gpu_mode)) { std::fprintf(stderr, "--gpu takes auto|cuda|vk|off\n"); return 1; } }
         else if (a == "-h" || a == "--help") {
             std::printf("raminfer chat [-m model] [--think off|low|medium|high] [--system \"instructions\"]\n"
-                        "                [--temp 0.7] [--top-p 0.8] [--top-k 20] [--min-p 0] [--seed N] [-n 2048]\n"
-                        "                [--ctx 4096] [-t threads] [--gpu auto|cuda|vk|off] [--stats] [--no-color]\n"
+                        "                [--temp X] [--top-p X] [--top-k N] [--min-p X] [--seed N] [-n TOKENS]\n"
+                        "                [--ctx TOKENS] [-t threads] [--gpu auto|cuda|vk|off] [--stats] [--no-color]\n"
                         "                [--draft auto|off|FILE] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH]\n"
                         "                [--lora FILE[:scale]] (repeat for several adapters)\n"
                         "Without -m it uses the model in the 'models' folder (or asks which one).\n"
+                        "Thinking, sampling and context length default to what the model's makers recommend and this\n"
+                        "computer can hold; any flag you give wins.\n"
                         "Repetition control:\n%s"
                         "Every reply as JSON: --json-schema JSON | --json-schema-file F | --grammar GBNF | --grammar-file F\n",
                         kSamplingFlagsHelp);

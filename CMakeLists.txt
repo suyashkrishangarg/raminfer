@@ -74,6 +74,7 @@ add_library(winfer_core STATIC
     src/audio/audio_io.cpp
     src/app/speech.cpp
     src/app/models_home.cpp
+    src/app/presets.cpp
     src/models/inkling2.cpp
     src/models/looped_adapter.cpp
     src/models/lora.cpp
@@ -159,6 +160,9 @@ target_link_libraries(test_cuda PRIVATE winfer_core)
 
 add_executable(test_features tests/test_features.cpp)
 target_link_libraries(test_features PRIVATE winfer_core)
+
+add_executable(test_presets tests/test_presets.cpp)
+target_link_libraries(test_presets PRIVATE winfer_core)
 
 add_executable(test_asr tests/test_asr.cpp)
 target_link_libraries(test_asr PRIVATE winfer_core)

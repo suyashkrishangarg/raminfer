@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/presets.hpp"
 #include "gpu_vk/vk_backend.hpp"
 #include "jit_x86/cpu_probe.hpp"
 #include "models/qwen35.hpp"
@@ -14,7 +15,8 @@ struct ServeOptions {
     std::string   model_id = "raminfer";
     std::string   host = "127.0.0.1";
     uint16_t      port = 8080;
-    uint32_t      max_context = 4096;
+    uint32_t      max_context = 0; // 0 = sized for the model and this computer
+    SamplingOverrides sampling;    // --temp etc.: instead of the model's preset, for requests that do not say
     uint32_t      threads = 0;
     bool          speculate = false;
     std::string   draft = "auto"; // draft model for speculative decoding: auto, off or a path

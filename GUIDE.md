@@ -343,13 +343,13 @@ several give a numbered list.
 | Option | Default | Meaning |
 |---|---|---|
 | `-m <file>` | ask | model (`.gguf` or `.packed`) |
-| `--think off\|low\|medium\|high` | `off` | let the model reason first. Qwen: any level = thinking on; Inkling: effort 0.2 / 0.7 / 0.9 |
+| `--think off\|low\|medium\|high` | the model's own | let the model reason first. Qwen: any level = thinking on; Inkling: effort 0.2 / 0.7 / 0.9 |
 | `--system "<text>"` | none | standing instructions |
-| `--temp`, `--top-p`, `--top-k`, `--min-p` | 0.7, 0.8, 20, 0 | sampling (`--temp 0` = always the most likely word) |
+| `--temp`, `--top-p`, `--top-k`, `--min-p`, `--presence-penalty`, `--repeat-penalty` | the model's own | sampling, see [Recommended settings](#recommended-settings-are-already-on) (`--temp 0` = always the most likely word) |
 | `--seed <n>` | random per reply | fixed seed for repeatable sampling |
 | `--repeat-penalty`, `--dry-multiplier`, ... | off | repetition control, see [Stopping repetition](#stopping-repetition) |
-| `-n <tokens>` | 2048 | longest reply |
-| `--ctx <tokens>` | 4096 | conversation memory; older turns are dropped when it is full |
+| `-n <tokens>` | 2048 (thinking off), else up to the context | longest reply |
+| `--ctx <tokens>` | automatic, 4096 to 32768 | conversation memory; older turns are dropped when it is full |
 | `-t <threads>`, `--gpu auto\|cuda\|vk\|off`, `--speculate` | auto | same as `run` |
 | `--draft auto\|off\|<model>` | `auto` | a small helper model that makes big ones answer faster, see [Faster answers from big models](#faster-answers-from-big-models) |
 | `--mtp-head auto\|off\|<file>` | `auto` | the model's own draft head (Qwen3.5 4B+, when no helper model is there), same section |
@@ -358,6 +358,28 @@ several give a numbered list.
 | `--cache-type bf16\|q8_0\|q4_0` | `bf16` | how the conversation memory is stored; `q8_0` / `q4_0` use about half / a third of the memory, see [Longer conversations in less memory](#longer-conversations-in-less-memory) |
 | `--lora <file>[:scale]` | none | add a LoRA adapter (a small add-on file that changes the model's style or skills), see [LoRA adapters](#lora-adapters). Repeat for several |
 | `--stats` / `--no-color` | stats on, color on | speed line after each reply / plain output |
+
+### Recommended settings are already on
+
+`chat`, `web` and `serve` start with what each model's makers recommend, so there is nothing to look up. An option you
+give, or a value in a request, always wins. Values stored in the model file (`general.sampling.*`) come before the model
+card's:
+
+| Model | Thinking on: temperature / top-p / top-k / presence | Thinking off |
+|---|---|---|
+| Qwen3.5 0.8B, 2B | 1.0 / 0.95 / 20 / 1.5 | 1.0 / 1.0 / 20 / 2.0 (with pictures 0.7 / 0.8 / 20 / 1.5) |
+| Qwen3.5 4B, 9B, 27B, Qwen3.6 | 1.0 / 0.95 / 20 / 1.5 | 0.7 / 0.8 / 20 / 1.5 |
+| Qwen4, Ternary Bonsai | 1.0 / 0.95 / 20 / 0 | 0.7 / 0.8 / 20 / 1.5 |
+| Qwen3 | 0.6 / 0.95 / 20 / 0 | 0.7 / 0.8 / 20 / 0 |
+| Nanbeige 4.3 | 0.6 / 0.95 / 20 / 0 (tools: 1.0 / 0.95) | the same |
+| Inkling 2 | 1.0 / 1.0 / off / 0 | the same |
+
+- **Tools, JSON and grammars** use the "precise" values where the card has them (Qwen3.5: 0.6 / 0.95), and no presence
+  penalty: it would push the model away from names it has to repeat.
+- **Temperature 0** switches a recommended penalty off, so you get the model's plain most likely answer.
+- **Thinking** is on when the model's own template has it on. `--think off`, or `/think off` while chatting, answers sooner.
+- **Context** is as long as the model allows, up to 32,768 tokens, while its memory stays under 1/16 of the computer's RAM
+  and the model still fits on an NVIDIA card. Models that stream from the SSD keep 4,096.
 
 ### Faster answers from big models
 
