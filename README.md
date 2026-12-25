@@ -163,6 +163,16 @@ cmd /c "call `"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC
 .\build\raminfer.exe bench -m models\Qwen3.5-0.8B-Q8_0.packed -p 512 -n 128 -r 3 -t 0 --profile
 ```
 
+### Use it from anywhere (API key + Cloudflare Tunnel)
+
+```
+raminfer share                              # a temporary public address, no account needed
+raminfer share --domain api.example.com     # always the same address, on your own domain
+raminfer share key                          # show the API key
+```
+
+Any OpenAI-compatible app can then use the model on this computer with the address and the key. Remote callers can only use the loaded model; your files, other models and local chats stay out of reach. Setup and limits: [docs/REMOTE.md](docs/REMOTE.md). For your home network only: `raminfer serve --host 0.0.0.0 --api-key KEY`.
+
 ### Linux (Colab, cloud machines, WSL)
 
 The same sources build on x86-64 Linux with GCC 12+ or Clang 15+ (AVX2 CPU required; AVX-VNNI / AVX-512 are picked up at run time by the JIT):

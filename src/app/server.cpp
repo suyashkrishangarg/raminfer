@@ -2,6 +2,7 @@
 //
 //   raminfer serve -m <model> [--host 127.0.0.1] [--port 8080] [--ctx 4096] [-t threads] [--speculate]
 //   raminfer web   [-m <model>]          same, and opens the chat page in the browser
+//   raminfer share [-m <model>]          same, and reachable from anywhere with an API key (share.cpp)
 //
 // Endpoints (llama-server compatible where they overlap):
 //   GET  /                       llama.cpp's chat web UI (third_party/llama-ui), served gzipped
@@ -69,6 +70,7 @@ inline int WSAGetLastError() { return errno; }
 #include <ctime>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -100,6 +102,25 @@ void send_response(SOCKET s, int code, const char* status, std::string_view body
     send_all(s, body);
 }
 
+// 128 random bits: response ids must not be guessable (/v1/responses continues a conversation by its id).
+std::string random_id() {
+    thread_local std::random_device rd; // the OS generator on Windows and Linux
+    char b[40];
+    std::snprintf(b, sizeof(b), "%08x%08x%08x%08x", unsigned(rd()), unsigned(rd()), unsigned(rd()), unsigned(rd()));
+    return b;
+}
+
+// The other side closed the connection (it sends nothing after its request, so readable means closed).
+bool peer_closed(SOCKET s) {
+    char c;
+#ifdef _WIN32
+    WSAPOLLFD p{s, POLLRDNORM, 0};
+    return WSAPoll(&p, 1, 0) > 0 && recv(s, &c, 1, MSG_PEEK) <= 0;
+#else
+    return recv(s, &c, 1, MSG_PEEK | MSG_DONTWAIT) == 0;
+#endif
+}
+
 void send_error(SOCKET s, int code, const char* status, const std::string& msg) {
     send_response(s, code, status, "{\"error\":{\"message\":\"" + json_escape(msg) + "\",\"type\":\"invalid_request_error\"}}");
 }
@@ -110,9 +131,15 @@ struct HttpRequest {
     std::string if_none_match;
     std::string host, origin, fetch_site; // for same_origin()
     std::string content_type;
+    std::string api_key;   // Authorization: Bearer <key>, or x-api-key
+    bool remote = false;   // forwarded by the gateway of `raminfer share`
 };
 
-bool read_request(SOCKET s, HttpRequest& req) {
+// This connection's request came through the gateway. Read on the connection's own thread only (one per connection).
+thread_local bool t_remote = false;
+
+// `head_ok` sees the request before its body is read; false ends it there.
+bool read_request(SOCKET s, HttpRequest& req, const std::function<bool(const HttpRequest&)>& head_ok) {
     std::string buf;
     char tmp[8192];
     size_t hdr_end = std::string::npos;
@@ -147,10 +174,13 @@ bool read_request(SOCKET s, HttpRequest& req) {
             else if (key == "origin") req.origin = val;
             else if (key == "sec-fetch-site") req.fetch_site = val;
             else if (key == "content-type") req.content_type = val;
+            else if (key == "authorization" && req.api_key.empty()) req.api_key = bearer_key(val);
+            else if (key == "x-api-key") req.api_key = val;
+            else if (key == kRemoteHeader) req.remote = true;
         }
         pos = next;
     }
-    if (content_length > (64u << 20)) return false;
+    if (content_length > (64u << 20) || !head_ok(req)) return false;
     req.body = buf.substr(hdr_end + 4);
     while (req.body.size() < content_length) {
         const int n = recv(s, tmp, sizeof(tmp), 0);
@@ -335,6 +365,7 @@ struct ServerState {
     std::mutex engine_mu;          // one generation at a time (unless the engine takes parallel requests)
     std::atomic<int> busy{0};      // requests in progress (for /slots and Stop; no model switch while > 0)
     int parallel = -1;             // --parallel
+    std::string api_key;           // --api-key
     bool pooling_last = false;     // --pooling last
     std::atomic<bool> end_reasoning{false}; // "Skip reasoning": close the thinking and answer now
     // /v1/responses: the conversations of recent responses, for previous_response_id (the oldest are forgotten).
@@ -580,7 +611,7 @@ size_t drop_old_turns(std::vector<ChatMessage>& cm, size_t limit, const Tokenize
 }
 
 void handle_generate_on(SOCKET s, ServerState& st, const JsonValue& body, bool chat, Api api, bool template_only,
-                        const Result<void>& switched) {
+                        const Result<void>& switched, bool remote) {
     const bool ollama = api == Api::OllamaChat || api == Api::OllamaGenerate;
     const bool alt = api == Api::Anthropic || api == Api::Responses;
     const AltApi alt_api = api == Api::Anthropic ? AltApi::Anthropic : AltApi::Responses;
@@ -763,7 +794,8 @@ void handle_generate_on(SOCKET s, ServerState& st, const JsonValue& body, bool c
     max_tokens = (std::max)(size_t(1), (std::min)(max_tokens, ctx - ids.size() - 1));
 
     const std::string id = std::string(api == Api::Anthropic ? "msg_" : api == Api::Responses ? "resp_" : chat ? "chatcmpl-" : "cmpl-") +
-                           std::to_string(++st.req_counter);
+                           random_id();
+    ++st.req_counter;
     const long long created = unix_now();
     std::string text, thinking;
     size_t emitted = 0;      // bytes of `text` already streamed
@@ -1008,6 +1040,8 @@ void handle_generate_on(SOCKET s, ServerState& st, const JsonValue& body, bool c
                 sse(chunk_head() + "\"delta\":{},\"finish_reason\":null}]" +
                     progress(ids.size(), std::chrono::duration<double, std::milli>(t_first - t_start).count()) + "}");
         }
+        // A remote caller who gives up on an unstreamed reply must not keep the model busy (a stream notices by itself).
+        if (remote && !stream && !client_gone && n_generated % 16 == 0 && peer_closed(s)) { client_gone = true; engine.request_stop(); }
         if (stopped_by_string || client_gone) return;
         if (chat) {
             const ReplyParser::Delta d = parser.feed(tok, t);
@@ -1097,8 +1131,9 @@ void handle_generate_on(SOCKET s, ServerState& st, const JsonValue& body, bool c
             JsonArray conv = *body.get("messages")->as_array();
             conv.push_back(alt_assistant_message(r));
             std::lock_guard<std::mutex> lk(st.responses_mu);
-            st.responses[id] = std::move(conv);
-            st.response_order.push_back(id);
+            const std::string stored = remote ? "remote:" + id : id; // see handle_client
+            st.responses[stored] = std::move(conv);
+            st.response_order.push_back(stored);
             while (st.response_order.size() > 256) {
                 st.responses.erase(st.response_order.front());
                 st.response_order.pop_front();
@@ -1155,7 +1190,9 @@ void handle_tokenize(SOCKET s, ServerState& st, const HttpRequest& req) {
     if (!jr) { send_error(s, 400, "Bad Request", "invalid JSON body"); return; }
     std::vector<int32_t> ids;
     {
+        std::shared_lock<std::shared_mutex> model_lock(st.model_mu);
         std::lock_guard<std::mutex> lock(st.engine_mu);
+        if (!st.engine) { send_error(s, 503, "Service Unavailable", "no model is loaded"); return; }
         ids = st.engine->tokenizer().encode(get_str(*jr, "content"), true);
     }
     std::string out = "{\"tokens\":[";
@@ -1171,7 +1208,9 @@ void handle_detokenize(SOCKET s, ServerState& st, const HttpRequest& req) {
         for (const JsonValue& v : *t->as_array()) if (auto d = v.as_double()) ids.push_back(static_cast<int32_t>(*d));
     std::string text;
     {
+        std::shared_lock<std::shared_mutex> model_lock(st.model_mu);
         std::lock_guard<std::mutex> lock(st.engine_mu);
+        if (!st.engine) { send_error(s, 503, "Service Unavailable", "no model is loaded"); return; }
         text = st.engine->tokenizer().decode(ids);
     }
     send_response(s, 200, "OK", "{\"content\":\"" + json_escape(text) + "\"}");
@@ -1244,20 +1283,22 @@ void handle_generate(SOCKET s, ServerState& st, const JsonValue& body, bool chat
     };
     Result<void> sw;
     bool par = false;
+    const bool remote = t_remote; // the lambda below runs on another thread
+    const std::string want = remote ? std::string() : get_str(body, "model"); // remote callers use the loaded model
     std::optional<Busy> busy; // counted in the same model-thread job as the switch, so none can come in between
     st.model_thread.run([&] {
-        sw = ensure_model(st, get_str(body, "model"));
+        sw = ensure_model(st, want);
         par = sw && st.engine && st.engine->parallel() > 0;
         if (par) { busy.emplace(st.busy); return; }
         // one request at a time: all of it runs here
         Busy b(st.busy);
         std::shared_lock<std::shared_mutex> model_lock(st.model_mu);
         std::lock_guard<std::mutex> lock(st.engine_mu);
-        handle_generate_on(s, st, body, chat, api, template_only, sw);
+        handle_generate_on(s, st, body, chat, api, template_only, sw, remote);
     });
     if (!par) return;
     std::shared_lock<std::shared_mutex> model_lock(st.model_mu);
-    handle_generate_on(s, st, body, chat, api, template_only, sw);
+    handle_generate_on(s, st, body, chat, api, template_only, sw, remote);
 }
 
 // Embeddings: OpenAI /v1/embeddings ("input": text, list of texts, token ids or lists of them; "encoding_format":
@@ -1413,12 +1454,13 @@ void handle_transcription(SOCKET s, ServerState& st, const HttpRequest& req) {
                                     std::to_string(static_cast<long long>(std::ceil(r->audio_seconds))) + "}}");
 }
 
-void handle_embeddings(SOCKET s, ServerState& st, const JsonValue& body, int kind /*0 OpenAI, 1 Ollama embed, 2 Ollama embeddings*/) {
+void handle_embeddings(SOCKET s, ServerState& st, const JsonValue& body, int kind /*0 OpenAI, 1 Ollama embed, 2 Ollama embeddings*/,
+                       bool remote) {
     auto err = [&](int code, const char* status, const std::string& msg) {
         if (kind) send_ollama_error(s, code, status, msg);
         else send_error(s, code, status, msg);
     };
-    if (auto sw = ensure_model(st, get_str(body, "model")); !sw) { err(404, "Not Found", sw.error().message); return; }
+    if (auto sw = ensure_model(st, remote ? std::string() : get_str(body, "model")); !sw) { err(404, "Not Found", sw.error().message); return; }
     std::shared_lock<std::shared_mutex> model_lock(st.model_mu);
     std::lock_guard<std::mutex> lock(st.engine_mu);
     if (!st.engine) { err(503, "Service Unavailable", "no model is loaded"); return; }
@@ -1540,7 +1582,7 @@ struct ListedModel { std::string id; uint64_t bytes = 0; bool loaded = false; };
 std::vector<ListedModel> listed_models(const ServerState& st) {
     std::vector<ListedModel> v;
     v.push_back({st.model_id, st.engine->file_bytes(), true});
-    if (!st.allow_switch) return v;
+    if (!st.allow_switch || t_remote) return v; // remote callers see only the model they can use
     const std::string loaded = model_key(narrow_utf8(st.engine_opts.model_path));
     for (const LocalModel& m : find_local_models()) {
         if (model_key(m.name) == loaded) continue;
@@ -1962,9 +2004,27 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
     return true;
 }
 
+// The chat page's own files: they hold no data, and the page needs them before it can ask for a key.
+bool is_page_file(const HttpRequest& req) {
+    if (req.method != "GET") return false;
+    const std::string path = req.path.substr(0, req.path.find('?'));
+    if (path == "/" || path == "/lite" || path == "/lite/") return true;
+    for (size_t i = 0; i < kUiAssetCount; ++i)
+        if (path == kUiAssets[i].path) return true;
+    return false;
+}
+
 void handle_client(SOCKET s, ServerState& st) {
     HttpRequest req;
-    if (!read_request(s, req)) return;
+    const bool ok = read_request(s, req, [&](const HttpRequest& r) {
+        if (st.api_key.empty() || r.method == "OPTIONS" || r.path == "/health" || r.path == "/v1/health" || is_page_file(r) ||
+            api_key_equal(r.api_key, st.api_key)) return true;
+        send_response(s, 401, "Unauthorized", "{\"error\":{\"message\":\"missing or wrong API key (send it as 'Authorization: "
+                                              "Bearer <key>')\",\"type\":\"authentication_error\"}}");
+        return false;
+    });
+    if (!ok) return;
+    t_remote = req.remote;
     const size_t q = req.path.find('?');
     const std::string path = (q == std::string::npos) ? req.path : req.path.substr(0, q);
     const bool quiet = path == "/health" || path == "/props" || path == "/slots" ||
@@ -2009,7 +2069,7 @@ void handle_client(SOCKET s, ServerState& st) {
             if (kind) send_ollama_error(s, 400, "Bad Request", "invalid JSON body");
             else send_error(s, 400, "Bad Request", "invalid JSON body");
         } else {
-            st.model_thread.run([&] { handle_embeddings(s, st, *jr, kind); });
+            st.model_thread.run([&, remote = req.remote] { handle_embeddings(s, st, *jr, kind, remote); });
         }
     } else if (req.method == "POST" && (path == "/v1/audio/transcriptions" || path == "/audio/transcriptions" ||
                                         path == "/inference")) {
@@ -2044,7 +2104,8 @@ void handle_client(SOCKET s, ServerState& st) {
             bool found = prev.empty();
             if (!prev.empty()) {
                 std::lock_guard<std::mutex> lk(st.responses_mu);
-                if (auto it = st.responses.find(prev); it != st.responses.end()) { history = it->second; found = true; }
+                // A remote caller finds only conversations that were held remotely.
+                if (auto it = st.responses.find(req.remote ? "remote:" + prev : prev); it != st.responses.end()) { history = it->second; found = true; }
             }
             body = found ? responses_to_openai(*jr, prev.empty() ? nullptr : &history)
                          : Result<JsonValue>(fail("previous response '" + prev + "' not found (the server keeps the last 256)"));
@@ -2145,6 +2206,7 @@ int run_server(const ServeOptions& opt) {
     st.slot_save_path = opt.slot_save_path;
     st.model_id = opt.model_id;
     st.parallel = opt.parallel;
+    st.api_key = opt.api_key;
     st.pooling_last = opt.pooling_last;
     st.model_thread.set_idle([&st] { return st.engine && st.engine->pump(); });
     setup_parallel(st);
@@ -2175,6 +2237,8 @@ int run_server(const ServeOptions& opt) {
     std::fprintf(stderr, "%s\n\n  Chat in your browser:  %s\n  OpenAI-compatible API: %sv1\n\n"
                          "Keep this window open while you chat. Close it (or press Ctrl+C) to stop.\n",
                  engine->description().c_str(), url.c_str(), url.c_str());
+    if (opt.host != "127.0.0.1" && opt.api_key.empty())
+        std::fprintf(stderr, "Note: anyone on your network can use this server. Add --api-key to require a key.\n");
     if (opt.open_browser) open_browser(url);
     // One thread per connection: the page loads many files and polls /props and /slots while a reply is being
     // generated. Generation is handed to this (the model's) thread.
@@ -2189,11 +2253,19 @@ int run_server(const ServeOptions& opt) {
             }).detach();
         }
     }).detach();
+    if (opt.share)
+        if (const std::string e = start_share(*opt.share, opt.port, opt.api_key); !e.empty()) {
+            std::fprintf(stderr, "Cannot share: %s\n", e.c_str());
+            std::fflush(nullptr);
+            std::_Exit(1); // connection threads are already running
+        }
     st.model_thread.serve_forever();
 }
 
-int cmd_serve(int argc, char** argv, bool web) {
+int cmd_serve(int argc, char** argv, bool web, const ShareOptions* share) {
     ServeOptions o;
+    o.share = share;
+    if (const char* k = std::getenv("RAMINFER_API_KEY")) o.api_key = k;
     o.open_browser = web;
     std::string model_path;
     for (int i = 2; i < argc; ++i) {
@@ -2231,14 +2303,19 @@ int cmd_serve(int argc, char** argv, bool web) {
         else if (a == "--open") o.open_browser = true;
         else if (a == "--no-open") o.open_browser = false;
         else if (a == "--no-switch") o.allow_switch = false;
+        else if (a == "--api-key") {
+            o.api_key = next();
+            if (o.api_key.empty()) { std::fprintf(stderr, "--api-key needs a key\n"); return 1; }
+        }
         else if (a == "--slot-save-path") o.slot_save_path = next();
         else if (a == "-h" || a == "--help") {
             std::printf("raminfer %s [-m model] [--host 127.0.0.1] [--port 8080] [--ctx 4096] [-t threads]\n"
-                        "               [--gpu auto|cuda|vk|off] [--speculate] [--draft auto|off|PATH] [--cache-ram MB] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH] [--asr auto|off|PATH] [--parallel N] [--pooling mean|last] [--alias name] [--%s] [--no-switch]\n"
+                        "               [--gpu auto|cuda|vk|off] [--speculate] [--draft auto|off|PATH] [--cache-ram MB] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH] [--asr auto|off|PATH] [--parallel N] [--pooling mean|last] [--alias name] [--%s] [--no-switch] [--api-key KEY]\n"
                         "Without -m it uses the model in the 'models' folder (or asks which one).\n"
                         "A request naming another model in the 'models' folder (\"model\": \"Qwen3.5-2B-Q8_0\" or\n"
                         "\"qwen3.5-2b\") loads it in place of the current one; --no-switch keeps the first model.\n"
-                        "Use --host 0.0.0.0 to allow other devices on your network (no password protection!).\n",
+                        "Use --host 0.0.0.0 to allow other devices on your network; add --api-key KEY (or set RAMINFER_API_KEY)\n"
+                        "so that only programs with the key can use it. From anywhere on the internet: raminfer share --help\n",
                         web ? "web" : "serve", web ? "no-open" : "open");
             return 0;
         } else {

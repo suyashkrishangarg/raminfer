@@ -117,7 +117,9 @@ Result<AudioClip> decode_audio(const uint8_t* data, size_t n) {
         f.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(n));
         if (!f) return fail("cannot write a temporary file for ffmpeg");
     }
-    const std::string cmd = "ffmpeg -nostdin -loglevel error -y -i \"" + in.string() + "\" -f f32le -ac 1 -ar 16000 \"" +
+    // Audio containers only: left to guess, ffmpeg also opens playlists, which can name other files on this computer.
+    const std::string cmd = "ffmpeg -nostdin -loglevel error -y -protocol_whitelist file "
+                            "-format_whitelist wav,mp3,flac,ogg,matroska,mov,aac,aiff,asf,amr,caf,ac3,w64,au -i \"" + in.string() + "\" -f f32le -ac 1 -ar 16000 \"" +
                             out.string() + "\"";
     const int rc = std::system(cmd.c_str());
     fs::remove(in, ec);
