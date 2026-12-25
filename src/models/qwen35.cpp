@@ -611,6 +611,49 @@ const float* Qwen35Model::signs_for(size_t width) const {
     return (it != hdmd_signs_.end()) ? it->second.data() : nullptr;
 }
 
+namespace {
+
+// The weight types the kernels here can multiply (matmul_qweight) and look up (token_embd). Anything else has to be
+// refused before loading: matmul_qweight has nothing to run for it, and the model would answer with garbage.
+Result<void> check_weight_types(const GGUFFile& gf) {
+    static constexpr std::string_view leaves[] = {
+        "attn_q", "attn_k", "attn_v", "attn_output", "attn_qkv", "attn_gate", "attn_qkv_gate", "ssm_alpha", "ssm_beta",
+        "ssm_beta_alpha", "ssm_out", "ffn_gate", "ffn_up", "ffn_down", "ffn_gate_exps", "ffn_up_exps", "ffn_down_exps",
+        "ffn_gate_shexp", "ffn_up_shexp", "ffn_down_shexp"};
+    auto head_ok = [](GGMLType t) {
+        return t == GGMLType::Q8_0 || t == GGMLType::Q4_0 || t == GGMLType::PQ2_0 || t == GGMLType::PTQ1_0 ||
+               t == GGMLType::BF16 || is_kquant(t);
+    };
+    const bool tied = !gf.find_tensor("output.weight");
+    for (const auto& t : gf.tensors) {
+        std::string_view n = t.name;
+        bool ok = true;
+        if (n == "token_embd.weight") {
+            ok = head_ok(t.type) || (!tied && t.type == GGMLType::F32);
+        } else if (n == "output.weight") {
+            ok = head_ok(t.type) || t.type == GGMLType::IQ4_XS;
+        } else if (n.starts_with("blk.") && n.ends_with(".weight")) {
+            n.remove_suffix(7);
+            n.remove_prefix(4);
+            const size_t dot = n.find('.');
+            if (dot == std::string_view::npos) continue;
+            if (std::find(std::begin(leaves), std::end(leaves), n.substr(dot + 1)) == std::end(leaves)) continue;
+            // Some mixed Q4_K_M files keep the value projection in F16; it has a path of its own.
+            ok = head_ok(t.type) || t.type == GGMLType::IQ4_XS || (t.type == GGMLType::F16 && n.substr(dot + 1) == "attn_v");
+            // The two gate projections of a linear-attention layer may both be F32 (Ternary Bonsai).
+            if (!ok && t.type == GGMLType::F32 && n.substr(dot + 1).starts_with("ssm_")) {
+                const std::string blk = "blk." + std::string(n.substr(0, dot));
+                const auto a = gf.find_tensor(blk + ".ssm_alpha.weight"), b = gf.find_tensor(blk + ".ssm_beta.weight");
+                ok = (n.ends_with("ssm_alpha") || n.ends_with("ssm_beta")) && a && b && a->type == b->type;
+            }
+        }
+        if (!ok) return fail(std::string(ggml_type_name(t.type)) + " weights are not supported (" + t.name + ")");
+    }
+    return {};
+}
+
+} // namespace
+
 Result<void> Qwen35Model::load(const std::wstring& model_path, const Qwen35RunConfig& cfg) {
     shutdown();
     run_cfg_ = cfg;
@@ -632,6 +675,9 @@ Result<void> Qwen35Model::load(const std::wstring& model_path, const Qwen35RunCo
 
     packed_path_ = model_path;
     if (!packed_path_.ends_with(L".packed")) {
+        auto src = GGUFFile::open(model_path);
+        if (!src) return src.error();
+        if (auto r = check_weight_types(*src); !r) return r.error(); // before a packed copy is written
         auto pr = packed_for_gguf(model_path);
         if (!pr) return pr.error();
         packed_path_ = *pr;
@@ -645,6 +691,7 @@ Result<void> Qwen35Model::load(const std::wstring& model_path, const Qwen35RunCo
     auto gf_r = GGUFFile::open(packed_path_, pf.footer.hdr_copy_off);
     if (!gf_r) return gf_r.error();
     const GGUFFile& gf = *gf_r;
+    if (auto r = check_weight_types(gf); !r) return r.error();
 
     const std::string kv_arch = gf.get_str("general.architecture").value_or("");
     // Qwen3-VL text stacks without deepstack layers (Qwen3-ASR's decoder) are dense Qwen3 with multi-axis rotary

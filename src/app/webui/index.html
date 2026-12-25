@@ -150,7 +150,7 @@ dialog .row button.primary { background: var(--accent); color: var(--accent-text
     <div class="hint">For example: "Answer in simple words." or "You are a helpful cooking assistant."</div>
     <textarea id="sys" rows="3"></textarea>
     <label for="temp">Creativity (temperature)</label>
-    <div class="hint">0 = always the same answer, 0.7 = normal, 1.2 = very creative.</div>
+    <div class="hint">0 = always the same answer, 0.7 = normal, 1.2 = very creative. Empty = the value recommended for this model.</div>
     <input id="temp" type="number" min="0" max="2" step="0.1">
     <label for="maxtok">Longest answer (tokens)</label>
     <div class="hint">About 0.75 words per token. Leave empty for no limit.</div>
@@ -165,8 +165,9 @@ dialog .row button.primary { background: var(--accent); color: var(--accent-text
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const DEFAULTS = { sys: "", temp: 0.7, maxtok: "", think: "none" };
+const DEFAULTS = { sys: "", temp: "", maxtok: "", think: "none" };
 let settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("ri.settings") || "{}"));
+if (settings.temp === 0.7) settings.temp = ""; // the old default: now the model's own value
 let chats = JSON.parse(localStorage.getItem("ri.chats") || "[]"); // [{id, title, messages:[{role, content, reasoning, meta}]}]
 let current = null;   // chat object
 let controller = null; // AbortController while generating
@@ -390,7 +391,8 @@ async function send() {
     if (m.role === "assistant" && m.reasoning) x.reasoning_content = m.reasoning;
     history.push(x);
   }
-  const body = { messages: history, stream: true, temperature: Number(settings.temp), reasoning_effort: settings.think };
+  const body = { messages: history, stream: true, reasoning_effort: settings.think };
+  if (settings.temp !== "") body.temperature = Number(settings.temp);
   if (String(settings.maxtok).trim() !== "") body.max_tokens = Number(settings.maxtok);
 
   controller = new AbortController();

@@ -27,7 +27,9 @@
 
 #include "app/api_compat.hpp"
 #include "app/engine.hpp"
+#include "app/fallback.hpp"
 #include "app/model_store.hpp"
+#include "app/models_home.hpp"
 #include "app/speech.hpp"
 #include "app/ui_assets.hpp"
 #include "core/json_min.hpp"
@@ -54,6 +56,7 @@ inline int closesocket(SOCKET s) { return ::close(s); }
 inline int WSAGetLastError() { return errno; }
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -356,6 +359,7 @@ struct ServerState {
     bool allow_switch = true;
     bool local_only = true; // listening on this computer only (127.0.0.1): models may be loaded by path
     std::string slot_save_path;
+    SamplingOverrides sampling; // --temp etc.: for requests that do not say
     // Readers on connection threads (/props, /v1/models, ...) hold it shared; a model switch holds it
     // exclusively, so nobody uses a model while it is being replaced.
     std::shared_mutex model_mu;
@@ -414,9 +418,8 @@ Result<std::string> request_grammar(const JsonValue& body) {
 
 // Thinking requested by the client; otherwise what the model's own template does by default.
 Reasoning request_reasoning(const JsonValue& body, ChatStyle style, const TemplateTraits& tr) {
-    // "Thinking on" without a level: Bonsai's template means its xhigh effort, the others have one level.
-    const Reasoning on = tr.effort_instructions ? Reasoning::High : style == ChatStyle::Qwen4 ? Reasoning::Medium : Reasoning::Low;
-    Reasoning r = (style == ChatStyle::Inkling) ? Reasoning::High : tr.think_by_default ? on : Reasoning::Off;
+    const Reasoning on = reasoning_on(style, tr);
+    Reasoning r = default_reasoning(style, tr);
     if (const JsonValue* kw = body.get("chat_template_kwargs")) {
         if (const JsonValue* et = kw->get("enable_thinking"); et && et->as_bool())
             r = *et->as_bool() ? (r == Reasoning::Off ? on : r) : Reasoning::Off;
@@ -431,6 +434,26 @@ Reasoning request_reasoning(const JsonValue& body, ChatStyle style, const Templa
     if (eff == "minimal") r = Reasoning::Low;
     else if (!eff.empty()) { Reasoning x; if (parse_reasoning(eff, x)) r = x; }
     return r;
+}
+
+// The sampling values a request states itself.
+SamplingOverrides request_sampling(const JsonValue& body) {
+    SamplingOverrides o;
+    auto num = [&](const char* key, std::optional<float>& out) { if (has_num(body, key)) out = static_cast<float>(get_num(body, key, 0)); };
+    num("temperature", o.temperature);
+    num("top_p", o.top_p);
+    num("min_p", o.min_p);
+    num("presence_penalty", o.presence_penalty);
+    num("repeat_penalty", o.repeat_penalty);
+    if (has_num(body, "top_k")) o.top_k = static_cast<uint32_t>((std::max)(0.0, get_num(body, "top_k", 0)));
+    return o;
+}
+
+// The reply must follow a format (JSON mode, a schema or a grammar).
+bool wants_format(const JsonValue& body) {
+    if (body.get("grammar") || body.get("json_schema")) return true;
+    const JsonValue* rf = body.get("response_format");
+    return rf && get_str(*rf, "type") != "" && get_str(*rf, "type") != "text";
 }
 
 // Output format of a generation request. The Ollama endpoints are translated into the OpenAI request shape
@@ -610,6 +633,25 @@ size_t drop_old_turns(std::vector<ChatMessage>& cm, size_t limit, const Tokenize
     return dropped;
 }
 
+void handle_generate_fallback(SOCKET s, ServerState& st, const JsonValue& body, bool chat, Api api, bool template_only, bool remote);
+
+// Keeps a /v1/responses conversation for a later previous_response_id, unless the request said "store": false.
+void store_response(ServerState& st, const std::string& id, const JsonValue& body, const AltReply& r, bool remote) {
+    const JsonValue* echo = body.get("_echo");
+    const JsonValue* store = echo ? echo->get("store") : nullptr;
+    if (store && store->as_bool() && !*store->as_bool()) return;
+    JsonArray conv = *body.get("messages")->as_array();
+    conv.push_back(alt_assistant_message(r));
+    std::lock_guard<std::mutex> lk(st.responses_mu);
+    const std::string stored = remote ? "remote:" + id : id; // see handle_client
+    st.responses[stored] = std::move(conv);
+    st.response_order.push_back(stored);
+    while (st.response_order.size() > 256) {
+        st.responses.erase(st.response_order.front());
+        st.response_order.pop_front();
+    }
+}
+
 void handle_generate_on(SOCKET s, ServerState& st, const JsonValue& body, bool chat, Api api, bool template_only,
                         const Result<void>& switched, bool remote) {
     const bool ollama = api == Api::OllamaChat || api == Api::OllamaGenerate;
@@ -625,6 +667,7 @@ void handle_generate_on(SOCKET s, ServerState& st, const JsonValue& body, bool c
         return;
     }
     if (!st.engine) { send_error(s, 503, "Service Unavailable", "no model is loaded"); return; }
+    if (st.engine->fallback()) { handle_generate_fallback(s, st, body, chat, api, template_only, remote); return; }
     ChatEngine& engine = *st.engine;
     const bool par = engine.parallel() > 0; // on a connection thread: model-thread work goes through run()
     const Tokenizer& tok = engine.tokenizer();
@@ -701,16 +744,24 @@ void handle_generate_on(SOCKET s, ServerState& st, const JsonValue& body, bool c
     }
 
     SamplerParams sp;
-    sp.temperature = static_cast<float>(get_num(body, "temperature", chat ? 0.7 : 0.0));
-    sp.top_p = static_cast<float>(get_num(body, "top_p", chat ? 0.8 : 0.95));
-    sp.top_k = static_cast<uint32_t>(get_num(body, "top_k", chat ? 20 : 40));
-    sp.min_p = static_cast<float>(get_num(body, "min_p", chat ? 0.0 : 0.05));
+    if (chat) { // the request's values, then the serve flags, then the model's recommended settings
+        const SamplingPreset p = engine.preset().pick(reasoning != Reasoning::Off, !tools.empty() || wants_format(body),
+                                                      !images.empty(), request_sampling(body).over(st.sampling));
+        sp.temperature = p.temperature; sp.top_p = p.top_p; sp.top_k = p.top_k; sp.min_p = p.min_p;
+        sp.presence_penalty = p.presence_penalty; sp.repeat_penalty = p.repeat_penalty;
+    } else {
+        const SamplingOverrides o = request_sampling(body).over(st.sampling);
+        sp.temperature = o.temperature.value_or(0.0f);
+        sp.top_p = o.top_p.value_or(0.95f);
+        sp.top_k = o.top_k.value_or(40);
+        sp.min_p = o.min_p.value_or(0.05f);
+        sp.presence_penalty = o.presence_penalty.value_or(0.0f);
+        sp.repeat_penalty = o.repeat_penalty.value_or(1.0f);
+    }
     sp.seed = has_num(body, "seed") ? static_cast<uint64_t>(get_num(body, "seed", 0))
                                     : static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
     // Repetition control (llama-server / OpenAI names; llama.cpp's web page sends these from its settings).
-    sp.repeat_penalty = static_cast<float>(get_num(body, "repeat_penalty", 1.0));
     sp.repeat_last_n = static_cast<int32_t>(get_num(body, "repeat_last_n", get_num(body, "penalty_last_n", 64)));
-    sp.presence_penalty = static_cast<float>(get_num(body, "presence_penalty", 0.0));
     sp.frequency_penalty = static_cast<float>(get_num(body, "frequency_penalty", 0.0));
     sp.dry_multiplier = static_cast<float>(get_num(body, "dry_multiplier", 0.0));
     sp.dry_base = static_cast<float>(get_num(body, "dry_base", 1.75));
@@ -1125,20 +1176,7 @@ void handle_generate_on(SOCKET s, ServerState& st, const JsonValue& body, bool c
         } else {
             send_response(s, 200, "OK", alt_reply_json(alt_api, id, st.model_id, created, r, body.get("_echo")));
         }
-        const JsonValue* echo = body.get("_echo");
-        const JsonValue* store = echo ? echo->get("store") : nullptr;
-        if (api == Api::Responses && !(store && store->as_bool() && !*store->as_bool())) {
-            JsonArray conv = *body.get("messages")->as_array();
-            conv.push_back(alt_assistant_message(r));
-            std::lock_guard<std::mutex> lk(st.responses_mu);
-            const std::string stored = remote ? "remote:" + id : id; // see handle_client
-            st.responses[stored] = std::move(conv);
-            st.response_order.push_back(stored);
-            while (st.response_order.size() > 256) {
-                st.responses.erase(st.response_order.front());
-                st.response_order.pop_front();
-            }
-        }
+        if (api == Api::Responses) store_response(st, id, body, r, remote);
         return;
     }
     if (ollama) {
@@ -1247,8 +1285,12 @@ std::string props_json(const ServerState& st) {
     const std::string n_ctx = std::to_string(e.context());
     const bool inkling = e.style() == ChatStyle::Inkling;
     const bool levels = inkling || e.style() == ChatStyle::Qwen4; // the UI's Low / Medium / High pick an effort
-    std::string j = "{\"default_generation_settings\":{\"params\":{\"temperature\":0.7,\"top_k\":20,\"top_p\":0.8,"
-                    "\"min_p\":0.0,\"max_tokens\":-1,\"n_predict\":-1,\"stream\":false,"
+    const SamplingPreset sp = e.preset().pick(default_reasoning(e.style(), e.template_traits()) != Reasoning::Off, false, false, st.sampling);
+    char params[256];
+    std::snprintf(params, sizeof(params), "\"temperature\":%.4g,\"top_k\":%u,\"top_p\":%.4g,\"min_p\":%.4g,"
+                  "\"presence_penalty\":%.4g,\"repeat_penalty\":%.4g,", sp.temperature, sp.top_k, sp.top_p, sp.min_p,
+                  sp.presence_penalty, sp.repeat_penalty);
+    std::string j = std::string("{\"default_generation_settings\":{\"params\":{") + params + "\"max_tokens\":-1,\"n_predict\":-1,\"stream\":false,"
                     "\"samplers\":[\"top_k\",\"top_p\",\"min_p\",\"temperature\"],\"reasoning_format\":\"auto\"},"
                     "\"n_ctx\":" + n_ctx + "},";
     j += "\"total_slots\":1,\"model_alias\":\"" + json_escape(st.model_id) + "\",\"model_path\":\"" +
@@ -1270,6 +1312,175 @@ std::string props_json(const ServerState& st) {
     j += "\"n_ctx\":" + n_ctx + ",\"chat_format\":\"" + style_name(e.style()) + "\",\"architecture\":\"" +
          json_escape(e.arch()) + "\",\"description\":\"" + json_escape(e.description()) + "\"}";
     return j;
+}
+
+// Passes a request to llama-server and its reply back, byte for byte.
+void relay(SOCKET s, LlamaFallback& fb, const char* method, const std::string& path, const std::string& body) {
+    bool head = false;
+    auto r = fb.forward(method, path, body,
+        [&](int code, const std::string& type) {
+            head = true;
+            return send_all(s, "HTTP/1.1 " + std::to_string(code) + (code < 400 ? " OK" : " Error") + "\r\nContent-Type: " + type +
+                               "\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+        },
+        [&](std::string_view b) { return send_all(s, b); }, [s] { return !peer_closed(s); });
+    if (!r && !head) send_error(s, 502, "Bad Gateway", r.error().message);
+}
+
+// Small requests about tokens and the running reply, when the model runs on llama.cpp. False: not handled.
+bool relay_if_fallback(SOCKET s, ServerState& st, const HttpRequest& req, const std::string& path) {
+    if (req.method != "POST" || (path != "/tokenize" && path != "/detokenize" && path != "/v1/chat/completions/control")) return false;
+    std::shared_lock<std::shared_mutex> lk(st.model_mu);
+    LlamaFallback* fb = st.engine ? st.engine->fallback() : nullptr;
+    if (fb) relay(s, *fb, "POST", path, req.body);
+    return fb != nullptr;
+}
+
+// Every picture, sound and video in the messages is in the request itself, not a link.
+bool media_inline(const JsonValue* v) {
+    if (!v) return true;
+    if (const JsonArray* a = v->as_array())
+        return std::all_of(a->begin(), a->end(), [](const JsonValue& x) { return media_inline(&x); });
+    const JsonObject* o = v->as_object();
+    if (!o) return true;
+    if (const JsonValue* c = o->find("content") != o->end() ? v->get("content") : nullptr; c && !media_inline(c)) return false;
+    const std::string type = get_str(*v, "type");
+    if (type.empty() || type == "text") return true; // a message, or text
+    std::function<bool(const JsonValue&)> ok = [&](const JsonValue& x) {
+        if (const std::string* t = x.as_string()) {
+            std::string low = t->substr(0, 8);
+            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return !low.starts_with("http") && !low.starts_with("file:");
+        }
+        if (const JsonArray* a = x.as_array()) return std::all_of(a->begin(), a->end(), ok);
+        if (const JsonObject* p = x.as_object())
+            return std::all_of(p->begin(), p->end(), [&](const auto& kv) { return ok(kv.second); });
+        return true;
+    };
+    return ok(*v);
+}
+
+// A generation request for a model that runs on llama.cpp (app/fallback.hpp). `body` is OpenAI-shaped whatever API it
+// came by: OpenAI replies are passed through; the other APIs' are written here from the streamed pieces.
+void handle_generate_fallback(SOCKET s, ServerState& st, const JsonValue& body, bool chat, Api api, bool template_only, bool remote) {
+    ChatEngine& engine = *st.engine;
+    LlamaFallback& fb = *engine.fallback();
+    const bool ollama = api == Api::OllamaChat || api == Api::OllamaGenerate, alt = api == Api::Anthropic || api == Api::Responses;
+    const AltApi alt_api = api == Api::Anthropic ? AltApi::Anthropic : AltApi::Responses;
+    auto error = [&](int code, const char* status, const std::string& msg) {
+        if (ollama) send_ollama_error(s, code, status, msg);
+        else if (alt) send_response(s, code, status, alt_error_json(alt_api, code, msg));
+        else send_error(s, code, status, msg);
+    };
+    if (fb.embeds()) return error(400, "Bad Request", "this is an embedding model: use /v1/embeddings");
+    if (!media_inline(body.get("messages"))) // llama-server would fetch a link itself, also one into the local network
+        return error(400, "Bad Request", "pictures and sound must be sent inline as data: URLs (data:image/png;base64,...)");
+    // llama-server works on an unstreamed reply until its connection closes: close it when the caller has gone.
+    const std::function<bool()> wanted = [s] { return !peer_closed(s); };
+    JsonObject req = body.as_object() ? *body.as_object() : JsonObject{};
+    req.erase("_echo");
+    if (chat) {
+        const bool thinks = request_reasoning(body, engine.style(), engine.template_traits()) != Reasoning::Off;
+        fallback_sampling(req, engine.preset(), st.sampling, thinks);
+        // An asked-for effort (or a top-level enable_thinking) switches thinking too, as it does on our own engine.
+        if (body.get("reasoning_effort") || body.get("enable_thinking")) {
+            const JsonValue* old = body.get("chat_template_kwargs");
+            JsonObject kw = old && old->as_object() ? *old->as_object() : JsonObject{};
+            if (!kw.count("enable_thinking")) kw["enable_thinking"] = JsonValue{thinks};
+            req["chat_template_kwargs"] = JsonValue{kw};
+        }
+    }
+    if (template_only && api == Api::Anthropic) { // count_tokens
+        auto n = fb.count_tokens(req);
+        if (!n) return error(400, "Bad Request", n.error().message);
+        return send_response(s, 200, "OK", "{\"input_tokens\":" + std::to_string(*n) + "}");
+    }
+    if (!ollama && !alt)
+        return relay(s, fb, "POST", template_only ? "/apply-template" : chat ? "/v1/chat/completions" : "/v1/completions", dump_json(JsonValue{req}));
+    if (!chat) { // Ollama's "raw": the prompt as one piece of text, no template
+        std::string out;
+        int status = 0;
+        req["stream"] = JsonValue{false};
+        auto r = fb.forward("POST", "/v1/completions", dump_json(JsonValue{req}), [&](int c, const std::string&) { status = c; return true; },
+                            [&](std::string_view b) { out.append(b); return true; }, wanted);
+        auto j = r ? parse_json(out) : Result<JsonValue>(r.error());
+        const JsonValue* ch = j ? j->get("choices") : nullptr;
+        if (status != 200 || !ch || !ch->as_array() || ch->as_array()->empty())
+            return error(502, "Bad Gateway", r ? "llama.cpp could not answer (HTTP status " + std::to_string(status) + ")" : r.error().message);
+        return send_response(s, 200, "OK", "{\"model\":\"" + json_escape(st.model_id) + "\",\"created_at\":\"" + iso_now() + "\",\"response\":\"" +
+                             json_escape(get_str(ch->as_array()->front(), "text")) + "\",\"done\":true,\"done_reason\":\"stop\"}\n");
+    }
+
+    const bool stream = get_bool(body, "stream", false);
+    const long long created = unix_now();
+    const std::string id = std::string(api == Api::Anthropic ? "msg_" : api == Api::Responses ? "resp_" : "chatcmpl-") + random_id();
+    ++st.req_counter;
+    const auto t0 = std::chrono::steady_clock::now();
+    bool started = false, gone = false; // the reply's head goes out with the first piece, so an early error keeps its status
+    auto put = [&](const std::string& rec) { if (!gone && !send_all(s, rec)) gone = true; };
+    std::optional<AltStream> as;
+    auto begin = [&](size_t prompt_tokens) {
+        if (started) return;
+        started = true;
+        put(std::string("HTTP/1.1 200 OK\r\nContent-Type: ") + (ollama ? "application/x-ndjson" : "text/event-stream") +
+            "\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+        if (alt) { as.emplace(alt_api, id, st.model_id, created, body.get("_echo"), put); as->start(prompt_tokens); }
+    };
+    auto calls_json = [](const std::vector<ToolCall>& calls) {
+        std::string j = "[";
+        for (size_t i = 0; i < calls.size(); ++i)
+            j += (i ? "," : "") + ("{\"id\":\"" + json_escape(calls[i].id) + "\",\"function\":{\"index\":" + std::to_string(i) + ",\"name\":\"" +
+                 json_escape(calls[i].name) + "\",\"arguments\":" + (parse_json(calls[i].arguments) ? calls[i].arguments : "{}") + "}}");
+        return j + "]";
+    };
+    // One Ollama object without its closing brace.
+    auto line = [&](const std::string& content, const std::string& think, const std::vector<ToolCall>& calls, bool done) {
+        std::string j = "{\"model\":\"" + json_escape(st.model_id) + "\",\"created_at\":\"" + iso_now() + "\",";
+        const std::string t = think.empty() ? "" : "\"thinking\":\"" + json_escape(think) + "\"";
+        if (api == Api::OllamaChat)
+            j += "\"message\":{\"role\":\"assistant\",\"content\":\"" + json_escape(content) + "\"" + (t.empty() ? "" : "," + t) +
+                 (calls.empty() ? "" : ",\"tool_calls\":" + calls_json(calls)) + "},";
+        else j += "\"response\":\"" + json_escape(content) + "\"," + (t.empty() ? "" : t + ",");
+        return j + "\"done\":" + (done ? "true" : "false");
+    };
+    size_t prompt_tokens = 0;
+    if (stream && api == Api::Anthropic) if (auto n = fb.count_tokens(req)) prompt_tokens = *n; // message_start states it
+    auto r = fb.chat(req, [&](const FallbackDelta& d) {
+        if (!stream) return true;
+        begin(prompt_tokens);
+        if (as) { as->thinking(d.thinking); as->text(d.content); }
+        else put(line(d.content, d.thinking, {}, false) + "}\n");
+        return !gone;
+    }, wanted);
+    if (!r) {
+        if (!started) return error(400, "Bad Request", r.error().message);
+        if (as) as->error(r.error().message);
+        else put("{\"error\":\"" + json_escape(r.error().message) + "\"}\n");
+        return;
+    }
+    if (ollama) {
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        char b[320];
+        std::snprintf(b, sizeof(b), ",\"done_reason\":\"%s\",\"total_duration\":%lld,\"load_duration\":0,\"prompt_eval_count\":%zu,"
+                      "\"prompt_eval_duration\":%lld,\"eval_count\":%zu,\"eval_duration\":%lld}", r->finish == "length" ? "length" : "stop",
+                      static_cast<long long>(ns), r->prompt_tokens, static_cast<long long>(r->prompt_ms * 1e6), r->output_tokens,
+                      static_cast<long long>(r->decode_ms * 1e6));
+        if (!stream) return send_response(s, 200, "OK", line(r->text, r->thinking, r->calls, true) + b);
+        begin(0);
+        if (!r->calls.empty()) put(line("", "", r->calls, false) + "}\n");
+        return put(line("", "", {}, true) + b + "\n");
+    }
+    AltReply a;
+    a.text = r->text; a.thinking = r->thinking; a.calls = r->calls; a.finish = r->finish;
+    a.input_tokens = r->prompt_tokens; a.cached_tokens = r->cached_tokens; a.output_tokens = r->output_tokens;
+    if (stream) {
+        begin(r->prompt_tokens);
+        for (const ToolCall& c : a.calls) as->tool_call(c);
+        as->finish(a);
+    } else {
+        send_response(s, 200, "OK", alt_reply_json(alt_api, id, st.model_id, created, a, body.get("_echo")));
+    }
+    if (api == Api::Responses) store_response(st, id, body, a, remote);
 }
 
 // A generation request. A model switch (if the request names another model) is done on the model thread; then
@@ -1464,6 +1675,12 @@ void handle_embeddings(SOCKET s, ServerState& st, const JsonValue& body, int kin
     std::shared_lock<std::shared_mutex> model_lock(st.model_mu);
     std::lock_guard<std::mutex> lock(st.engine_mu);
     if (!st.engine) { err(503, "Service Unavailable", "no model is loaded"); return; }
+    if (LlamaFallback* fb = st.engine->fallback()) {
+        if (!fb->embeds() || kind) err(501, "Not Implemented", "this model runs on llama.cpp here, where embeddings work for "
+                                                               "embedding models, at /v1/embeddings");
+        else relay(s, *fb, "POST", "/v1/embeddings", dump_json(body));
+        return;
+    }
     const Tokenizer& tok = st.engine->tokenizer();
     const JsonValue* in = body.get(kind == 2 ? "prompt" : "input");
     if (!in && kind == 0) in = body.get("content");
@@ -1892,7 +2109,7 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
                         ",\"can_browse\":false" +
 #endif
                         // What the Hugging Face browser marks as runnable (see load_chat_engine in engine.cpp).
-                        ",\"archs\":[\"qwen3\",\"qwen35\",\"qwen3moe\",\"qwen35moe\",\"qwen4exp\",\"nanbeige\",\"inkling2\","
+                        ",\"any_arch\":true,\"archs\":[\"qwen3\",\"qwen35\",\"qwen3moe\",\"qwen35moe\",\"qwen4exp\",\"nanbeige\",\"inkling2\","
                         "\"inkling2_loop\"],\"ram_gb\":" + std::to_string(total_ram_gb()) +
                         ",\"models\":[";
         bool first = true;
@@ -1944,8 +2161,8 @@ bool handle_models_api(SOCKET s, ServerState& st, const HttpRequest& req, const 
         std::string target = arg;
         if (target.empty()) { // the models folder
             std::error_code ec;
-            fs::create_directories("models", ec);
-            target = narrow_utf8(fs::absolute("models", ec).wstring());
+            fs::create_directories(models_home(), ec);
+            target = narrow_utf8(fs::absolute(models_home(), ec).wstring());
         }
         if (!reveal_in_file_manager(target)) send_error(s, 404, "Not Found", "cannot open " + target);
         else ok("");
@@ -2124,6 +2341,7 @@ void handle_client(SOCKET s, ServerState& st) {
         else send_ollama_error(s, 503, "Service Unavailable", "no model is loaded");
     } else if (path.rfind("/api/", 0) == 0) {
         send_ollama_error(s, 501, "Not Implemented", "this Ollama endpoint is not supported by raminfer");
+    } else if (relay_if_fallback(s, st, req, path)) {
     } else if (req.method == "POST" && path == "/tokenize") {
         handle_tokenize(s, st, req);
     } else if (req.method == "POST" && path == "/detokenize") {
@@ -2182,6 +2400,7 @@ int run_server(const ServeOptions& opt) {
     eo.dflash = opt.dflash;
     eo.cache_ram_mb = opt.cache_ram_mb;
     eo.mmproj = opt.mmproj;
+    eo.engine = opt.engine;
     eo.cache_type = opt.cache_type;
     eo.prompt_cache = opt.prompt_cache;
     eo.prompt_cache_mb = opt.prompt_cache_mb;
@@ -2197,6 +2416,7 @@ int run_server(const ServeOptions& opt) {
     }
     ServerState st;
     st.asr_option = opt.asr;
+    st.sampling = opt.sampling;
     st.threads = opt.threads;
     st.owned = std::move(*er);
     st.engine = st.owned.get();
@@ -2276,6 +2496,7 @@ int cmd_serve(int argc, char** argv, bool web, const ShareOptions* share) {
         else if (a == "--port") o.port = static_cast<uint16_t>(std::atoi(next()));
         else if (a == "--ctx" || a == "-c") o.max_context = static_cast<uint32_t>(std::atoi(next()));
         else if (a == "-t" || a == "--threads") o.threads = static_cast<uint32_t>(std::atoi(next()));
+        else if (i + 1 < argc && o.sampling.parse_flag(a, argv[i + 1])) ++i;
         else if (a == "--isa") { const std::string v = next(); o.max_isa = (v == "avx2") ? IsaTier::AVX2_FMA_F16C : (v == "avx_vnni" ? IsaTier::AVX_VNNI : IsaTier::AVX10_2); }
         else if (a == "--mem-mode") { const std::string v = next(); o.mem_mode = v == "ram" ? Qwen35MemMode::RamOnly : v == "hybrid" ? Qwen35MemMode::HybridMap : v == "stream" ? Qwen35MemMode::StreamIoRing : Qwen35MemMode::Auto; }
         else if (a == "--gpu") { if (!vk::parse_gpu_mode(next(), o.gpu_mode)) { std::fprintf(stderr, "--gpu takes auto|cuda|vk|off\n"); return 1; } }
@@ -2285,6 +2506,7 @@ int cmd_serve(int argc, char** argv, bool web, const ShareOptions* share) {
         else if (a == "--cache-ram" || a == "-cram") o.cache_ram_mb = static_cast<uint32_t>(std::atoi(next()));
         else if (a == "--mmproj" || a == "-mm") o.mmproj = next();
         else if (a == "--no-mmproj") o.mmproj = "off";
+        else if (a == "--engine") o.engine = next();
         else if (a == "--cache-type" || a == "-ctk" || a == "-ctv" || a == "--cache-type-k" || a == "--cache-type-v") o.cache_type = next();
         else if (a == "--lora") o.loras.push_back(next());
         else if (a == "--lora-scaled") { std::string f = next(); o.loras.push_back(f + "=" + next()); }
@@ -2309,8 +2531,9 @@ int cmd_serve(int argc, char** argv, bool web, const ShareOptions* share) {
         }
         else if (a == "--slot-save-path") o.slot_save_path = next();
         else if (a == "-h" || a == "--help") {
-            std::printf("raminfer %s [-m model] [--host 127.0.0.1] [--port 8080] [--ctx 4096] [-t threads]\n"
-                        "               [--gpu auto|cuda|vk|off] [--speculate] [--draft auto|off|PATH] [--cache-ram MB] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH] [--asr auto|off|PATH] [--parallel N] [--pooling mean|last] [--alias name] [--%s] [--no-switch] [--api-key KEY]\n"
+            std::printf("raminfer %s [-m model] [--host 127.0.0.1] [--port 8080] [--ctx TOKENS] [-t threads]\n"
+                        "               [--temp X] [--top-p X] [--top-k N] [--min-p X] [--presence-penalty X] [--repeat-penalty X] (defaults: the model's recommended values)\n"
+                        "               [--gpu auto|cuda|vk|off] [--speculate] [--draft auto|off|PATH] [--cache-ram MB] [--mmproj auto|off|FILE] [--cache-type bf16|q8_0|q4_0] [--lora FILE[:scale]] [--prompt-cache DIR] [--mtp-head auto|off|FILE] [--dflash auto|off|PATH] [--asr auto|off|PATH] [--parallel N] [--pooling mean|last] [--alias name] [--%s] [--no-switch] [--api-key KEY] [--engine auto|native|llama.cpp]\n"
                         "Without -m it uses the model in the 'models' folder (or asks which one).\n"
                         "A request naming another model in the 'models' folder (\"model\": \"Qwen3.5-2B-Q8_0\" or\n"
                         "\"qwen3.5-2b\") loads it in place of the current one; --no-switch keeps the first model.\n"

@@ -123,7 +123,7 @@ try:
         c, h, d = req(g, "POST", "/v1/chat/completions", chat(), key=KEY)
         r = json.loads(d)
         check(c == 200 and "Paris" in r["choices"][0]["message"]["content"], "chat answers")
-        check(re.fullmatch(r"chatcmpl-[0-9a-f]{32}", r["id"]) is not None, "reply ids are random")
+        check(re.fullmatch(r"chatcmpl-[0-9A-Za-z]{32}", r["id"]) is not None, "reply ids are random")
         model = r["model"]
         b = json.dumps(chat()).encode()
         ch = b"".join(b"%x\r\n%s\r\n" % (len(b[i:i + 50]), b[i:i + 50]) for i in range(0, len(b), 50)) + b"0\r\n\r\n"

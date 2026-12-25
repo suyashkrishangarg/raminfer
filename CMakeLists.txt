@@ -73,6 +73,9 @@ add_library(winfer_core STATIC
     src/models/audio_encoder.cpp
     src/audio/audio_io.cpp
     src/app/speech.cpp
+    src/app/models_home.cpp
+    src/app/presets.cpp
+    src/app/fallback.cpp
     src/models/inkling2.cpp
     src/models/looped_adapter.cpp
     src/models/lora.cpp
@@ -97,6 +100,7 @@ if(WIN32)
         dxgi
         synchronization
         psapi
+        ws2_32
     )
 else()
     target_link_libraries(winfer_core PUBLIC xxhash Threads::Threads ${CMAKE_DL_LIBS})
@@ -158,6 +162,12 @@ target_link_libraries(test_cuda PRIVATE winfer_core)
 
 add_executable(test_features tests/test_features.cpp)
 target_link_libraries(test_features PRIVATE winfer_core)
+
+add_executable(test_presets tests/test_presets.cpp)
+target_link_libraries(test_presets PRIVATE winfer_core)
+
+add_executable(test_fallback tests/test_fallback.cpp src/app/engine.cpp)
+target_link_libraries(test_fallback PRIVATE winfer_core)
 
 add_executable(test_asr tests/test_asr.cpp)
 target_link_libraries(test_asr PRIVATE winfer_core)
