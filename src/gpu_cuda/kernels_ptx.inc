@@ -66300,6 +66300,54 @@ $L__BB23_5:
 	ret;
 
 }
+	// .globl	l2_prefetch
+.visible .entry l2_prefetch(
+	.param .u64 l2_prefetch_param_0,
+	.param .u32 l2_prefetch_param_1,
+	.param .u64 l2_prefetch_param_2
+)
+.maxntid 256, 1, 1
+{
+	.reg .pred 	%p<3>;
+	.reg .b32 	%r<16>;
+	.reg .b64 	%rd<8>;
+
+
+	ld.param.u64 	%rd1, [l2_prefetch_param_0];
+	ld.param.u32 	%r7, [l2_prefetch_param_1];
+	ld.param.u64 	%rd2, [l2_prefetch_param_2];
+	shl.b32 	%r1, %r7, 7;
+	mov.u32 	%r2, %ntid.x;
+	mov.u32 	%r8, %ctaid.x;
+	mov.u32 	%r9, %tid.x;
+	mad.lo.s32 	%r15, %r8, %r2, %r9;
+	setp.ge.u32 	%p1, %r15, %r1;
+	@%p1 bra 	$L__BB24_3;
+
+	mov.u32 	%r10, %nctaid.x;
+	mul.lo.s32 	%r4, %r10, %r2;
+
+$L__BB24_2:
+	shr.u32 	%r12, %r15, 7;
+	cvt.u64.u32 	%rd4, %r12;
+	mul.lo.s64 	%rd5, %rd4, %rd2;
+	shl.b32 	%r13, %r15, 5;
+	and.b32  	%r14, %r13, 4064;
+	cvt.u64.u32 )PTX"
+R"PTX(	%rd6, %r14;
+	add.s64 	%rd7, %rd5, %rd6;
+	add.s64 	%rd3, %rd1, %rd7;
+	// begin inline asm
+	ld.volatile.global.u32 %r11, [%rd3];
+	// end inline asm
+	add.s32 	%r15, %r15, %r4;
+	setp.lt.u32 	%p2, %r15, %r1;
+	@%p2 bra 	$L__BB24_2;
+
+$L__BB24_3:
+	ret;
+
+}
 	// .globl	bw_copy_u4
 .visible .entry bw_copy_u4(
 	.param .u64 bw_copy_u4_param_0,
@@ -66321,26 +66369,25 @@ $L__BB23_5:
 	mov.u32 	%r8, %tid.x;
 	mad.lo.s32 	%r14, %r7, %r1, %r8;
 	setp.ge.u32 	%p1, %r14, %r6;
-	@%p1 bra 	$L__BB24_3;
+	@%p1 bra 	$L__BB25_3;
 
 	mov.u32 	%r9, %nctaid.x;
 	mul.lo.s32 	%r3, %r9, %r1;
 	cvta.to.global.u64 	%rd1, %rd3;
 
-$L__BB24_2:
+$L__BB25_2:
 	mul.wide.u32 	%rd5, %r14, 16;
 	add.s64 	%rd4, %rd2, %rd5;
 	add.s64 	%rd6, %rd1, %rd5;
 	// begin inline asm
-	ld.global.nc.v4.u32 {%r10,%r11,%r12,%r13)PTX"
-R"PTX(}, [%rd4];
+	ld.global.nc.v4.u32 {%r10,%r11,%r12,%r13}, [%rd4];
 	// end inline asm
 	st.global.v4.u32 	[%rd6], {%r10, %r11, %r12, %r13};
 	add.s32 	%r14, %r14, %r3;
 	setp.lt.u32 	%p2, %r14, %r6;
-	@%p2 bra 	$L__BB24_2;
+	@%p2 bra 	$L__BB25_2;
 
-$L__BB24_3:
+$L__BB25_3:
 	ret;
 
 }

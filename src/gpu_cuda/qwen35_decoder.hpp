@@ -7,6 +7,7 @@
 
 #include "core/types.hpp"
 #include "gpu_cuda/cuda_backend.hpp"
+#include "gpu_cuda/l2_prefetch.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -308,6 +309,11 @@ private:
     void moe_push_front(int32_t idx, uint8_t tier);
     void moe_trim_prot();
     void moe_touch_slot(int32_t idx);
+
+    // Records the CUDA graph of slot gi if there is none yet, or again when the prefetch settings changed.
+    void build_graph(uint32_t gi, uint32_t m, uint32_t mode, bool long_ctx, uint32_t phase);
+    void drop_graph(uint32_t gi);
+    L2Prefetch pf_;
 
     bool has_gqa_split_ = false;
     bool graph_ok_ = false;

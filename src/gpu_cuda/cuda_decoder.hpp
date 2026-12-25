@@ -8,6 +8,7 @@
 // lm_head/output_norm in VRAM with CUDA graphs for prefix and head, leaving only [n_gpu..n_layer) on CPU.
 #include "core/types.hpp"
 #include "gpu_cuda/cuda_backend.hpp"
+#include "gpu_cuda/l2_prefetch.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -143,6 +144,11 @@ private:
     CUfunction f_rms_ = nullptr, f_add_rms_ = nullptr, f_rms_q8k_ = nullptr, f_add_rms_q8k_ = nullptr, f_add_ = nullptr, f_qk_ = nullptr;
     CUfunction f_attn_ = nullptr, f_attn_prefill_ = nullptr, f_attn_split_ = nullptr, f_attn_comb_ = nullptr;
     CUfunction f_swiglu_ = nullptr, f_swiglu_q8k_ = nullptr, f_swiglu_split_ = nullptr, f_pack_qkv_ = nullptr, f_argmax1_ = nullptr, f_argmax2_ = nullptr;
+
+    // Records the CUDA graph of slot gi if there is none yet, or again when the prefetch settings changed.
+    void build_graph(uint32_t gi, uint32_t m, uint32_t mode, bool long_ctx, uint32_t phase);
+    void drop_graph(uint32_t gi);
+    L2Prefetch pf_;
 
     bool has_gqa_split_ = false;
     bool graph_ok_ = false;

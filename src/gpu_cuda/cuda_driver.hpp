@@ -88,6 +88,7 @@ struct DriverApi {
     CUresult (*cuEventSynchronize)(CUevent) = nullptr;
     CUresult (*cuEventElapsedTime)(float*, CUevent, CUevent) = nullptr;
     CUresult (*cuEventDestroy)(CUevent) = nullptr;
+    CUresult (*cuStreamWaitEvent)(CUstream, CUevent, unsigned int) = nullptr; // optional
     // Optional (CUDA graphs, driver >= 11.4); null when unavailable, callers fall back to plain launches.
     CUresult (*cuStreamBeginCapture)(CUstream, int) = nullptr;
     CUresult (*cuStreamEndCapture)(CUstream, CUgraph*) = nullptr;

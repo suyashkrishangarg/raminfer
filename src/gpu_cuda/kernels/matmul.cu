@@ -891,6 +891,20 @@ bw_read_u4(const uint4* __restrict__ src, u32* __restrict__ sink, u32 n_u4) {
     if ((threadIdx.x & 31u) == 0 && (threadIdx.x >> 5) == 0) sink[blockIdx.x] = acc;
 }
 
+// Brings `count` pieces of 4 KB, `step` bytes apart, into the L2 cache (gpu_cuda/l2_prefetch.hpp). No result: the loads
+// are volatile so that they are not removed.
+extern "C" __global__ void __launch_bounds__(256)
+l2_prefetch(const u8* __restrict__ W, u32 count, u64 step) {
+    const u32 n = count * 128u, stride = gridDim.x * blockDim.x;
+    for (u32 i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
+        const u8* p = W + (u64)(i >> 7) * step + (i & 127u) * 32u;
+#ifdef __CUDACC__
+        u32 v;
+        asm volatile("ld.volatile.global.u32 %0, [%1];" : "=r"(v) : "l"(p));
+#endif
+    }
+}
+
 extern "C" __global__ void __launch_bounds__(256)
 bw_copy_u4(const uint4* __restrict__ src, uint4* __restrict__ dst, u32 n_u4) {
     const u32 stride = gridDim.x * blockDim.x;

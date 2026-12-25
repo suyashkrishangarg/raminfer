@@ -793,6 +793,7 @@ Result<void> CudaQwen35Decoder::init(CudaBackend& be, const Qwen35DecoderDesc& d
     prof_enabled_ = (penv && penv[0] == '1');
     prof_dec_ = {};
     prof_pre_ = {};
+    pf_.init(be);
     ready_ = true;
     if (auto r = reset_state(); !r) {
         shutdown();
@@ -813,16 +814,46 @@ Result<void> CudaQwen35Decoder::reset_state() {
     return check(api_->cuStreamSynchronize(be_->stream()), "reset_state sync");
 }
 
+void CudaQwen35Decoder::drop_graph(uint32_t gi) {
+    if (exec_[gi] && api_->cuGraphExecDestroy) api_->cuGraphExecDestroy(exec_[gi]);
+    if (graph_[gi] && api_->cuGraphDestroy) api_->cuGraphDestroy(graph_[gi]);
+    exec_[gi] = nullptr;
+    graph_[gi] = nullptr;
+    graph_tried_[gi] = false;
+}
+
 void CudaQwen35Decoder::destroy_graphs() {
     if (!api_) return;
-    for (uint32_t i = 0; i < kGraphSlots; ++i) {
-        if (exec_[i] && api_->cuGraphExecDestroy) api_->cuGraphExecDestroy(exec_[i]);
-        if (graph_[i] && api_->cuGraphDestroy) api_->cuGraphDestroy(graph_[i]);
-        exec_[i] = nullptr;
-        graph_[i] = nullptr;
-        graph_tried_[i] = false;
-    }
+    for (uint32_t i = 0; i < kGraphSlots; ++i) drop_graph(i);
     graph_ok_ = false;
+}
+
+void CudaQwen35Decoder::build_graph(uint32_t gi, uint32_t m, uint32_t mode, bool long_ctx, uint32_t phase) {
+    const char* env = std::getenv("RI_CUDA_GRAPH");
+    if (prof_enabled_ || (env && env[0] == '0') || !api_->cuStreamBeginCapture || !api_->cuStreamEndCapture ||
+        !api_->cuGraphInstantiateWithFlags || !api_->cuGraphLaunch || !api_->cuGraphDestroy) return;
+    const bool prefetch = m == 1u && phase != 2u;
+    if (graph_tried_[gi] && !(prefetch && exec_[gi] && pf_.stale(gi))) return;
+    CUstream st = be_->stream();
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        drop_graph(gi);
+        graph_tried_[gi] = true;
+        if (api_->cuStreamBeginCapture(st, CU_STREAM_CAPTURE_MODE_THREAD_LOCAL) != CUDA_SUCCESS) return;
+        if (prefetch) pf_.begin(gi);
+        const auto er = enqueue_step(m, mode, long_ctx, phase);
+        const bool joined = pf_.end();
+        CUgraph g = nullptr;
+        CUgraphExec ex = nullptr;
+        if (api_->cuStreamEndCapture(st, &g) == CUDA_SUCCESS && g && er && joined &&
+            api_->cuGraphInstantiateWithFlags(&ex, g, 0) == CUDA_SUCCESS && ex) {
+            graph_[gi] = g;
+            exec_[gi] = ex;
+            graph_ok_ = true;
+            return;
+        }
+        if (g) api_->cuGraphDestroy(g);
+        if (!pf_.disable()) return; // without the prefetch branch once more
+    }
 }
 
 void CudaQwen35Decoder::flush_prof(ProfAccum& acc) {
@@ -884,6 +915,7 @@ void CudaQwen35Decoder::shutdown() {
     prof_marks_.clear();
     prof_enabled_ = false;
     destroy_graphs();
+    pf_.shutdown();
     if (be_ && ready_) be_->drop_external_weights();
     for (CUdeviceptr p : allocs_) api_->cuMemFree(p);
     allocs_.clear();
@@ -932,6 +964,7 @@ Result<void> CudaQwen35Decoder::gemv_q8(CUdeviceptr x, CUdeviceptr w, CUdevicept
         void* args[] = {&x, &w, &y, &m, &n, &k};
         return launch(f_gemm_tc_ ? f_gemm_tc_ : f_gemm_, (n + 63u) / 64u, (m + 63u) / 64u, 256, args);
     }
+    if (m == 1u) pf_.next(w, uint64_t(n) * k / 256u * 272u);
     const unsigned panels = (n + 7u) / 8u;
     if (panels <= 2048u && k >= 128u && f_gemv_coop1_ && f_gemv_coop4_) {
         if (m == 1u) {
@@ -997,6 +1030,7 @@ Result<void> CudaQwen35Decoder::gemv_mat_act(CUdeviceptr x, const DevMat& w, CUd
             if (auto r = prepare_pq2_act(x, m, k, false, 0); !r) return r;
         }
         if (m == 1u) {
+            pf_.next(wp, uint64_t(n) * k / 256u * 68u);
             void* args[] = {&q8k_x_, &q8k_d_, &wp, &y, &n, &k};
             return launch(f_pq2_m1_, panels, 1, 128, args);
         }
@@ -1013,6 +1047,7 @@ Result<void> CudaQwen35Decoder::gemv_mat_act(CUdeviceptr x, const DevMat& w, CUd
     }
     const int qi = (w.type == GGMLType::Q4_K) ? 0 : (w.type == GGMLType::Q5_K) ? 1 : 2;
     if (m == 1u) {
+        pf_.next(wp, uint64_t(n / 8u) * (k / 256u) * (qi == 0 ? 1184u : qi == 1 ? 1440u : 1680u));
         if (panels <= 512u && k >= 2048u && f_kq_coop8_[qi]) {
             void* args[] = {&qx, &qd, &wp, &y, &n, &k};
             return launch(f_kq_coop8_[qi], panels, 1, 256, args);
@@ -1127,6 +1162,7 @@ Result<void> CudaQwen35Decoder::enqueue_layer_attn(uint32_t l, uint32_t m, bool 
                         uint32_t tq = kq_kind(L.qkv.type), tz = kq_kind(L.z.type), tv = 0u;
                         CUdeviceptr wq = L.qkv.ptr, wz = L.z.ptr;
                         void* args[] = {&q8k_x_, &q8k_d_, &wq, &wz, &wz, &buf_a_, &C, &Di, &E, &tq, &tz, &tv};
+                        pf_.next(wq, uint64_t(C / 8u) * (E / 256u) * (tq == 4u ? 1184u : tq == 5u ? 1440u : 1680u));
                         if (auto r = launch(f_kq_qkv_coop1_, (C + Di) / 8u, 1, 128, args); !r) return r;
                         qkv_in = buf_a_;
                         z_in = buf_a_ + size_t(C) * 4;
@@ -1245,6 +1281,7 @@ Result<void> CudaQwen35Decoder::enqueue_layer_attn(uint32_t l, uint32_t m, bool 
                     uint32_t tq = kq_kind(L.q.type), tk = kq_kind(L.k.type), tv = kq_kind(L.v.type);
                     CUdeviceptr wq = L.q.ptr, wk = L.k.ptr, wv = L.v.ptr;
                     void* args[] = {&q8k_x_, &q8k_d_, &wq, &wk, &wv, &buf_a_, &q_rows, &kv_dim, &E, &tq, &tk, &tv};
+                    pf_.next(wq, uint64_t(q_rows / 8u) * (E / 256u) * (tq == 4u ? 1184u : tq == 5u ? 1440u : 1680u));
                     if (auto r = launch(f_kq_qkv_coop1_, qkv_tot / 8u, 1, 128, args); !r) return r;
                 } else {
                     bool kq_done = x_q8k_ready;
@@ -1535,34 +1572,15 @@ Result<void> CudaQwen35Decoder::step_batch(const float* x, uint32_t n_tokens, ui
     std::memcpy(host_x_, x, x_bytes);
     CUstream st = be_->stream();
 
-    const char* genv = std::getenv("RI_CUDA_GRAPH");
-    const bool graphs_ok = !prof_enabled_ && !(genv && genv[0] == '0');
-    if (graphs_ok && !exec_[gi] && !graph_tried_[gi] && api_->cuStreamBeginCapture && api_->cuStreamEndCapture &&
-        api_->cuGraphInstantiateWithFlags && api_->cuGraphLaunch) {
-        graph_tried_[gi] = true;
-        CUgraph g = nullptr;
-        CUgraphExec ge = nullptr;
-        if (api_->cuStreamBeginCapture(st, CU_STREAM_CAPTURE_MODE_THREAD_LOCAL) == CUDA_SUCCESS) {
-            auto er = enqueue_step(n_tokens, lm, long_ctx, 0u);
-            if (api_->cuStreamEndCapture(st, &g) == CUDA_SUCCESS && g && er) {
-                if (api_->cuGraphInstantiateWithFlags(&ge, g, 0) == CUDA_SUCCESS && ge) {
-                    graph_[gi] = g;
-                    exec_[gi] = ge;
-                    graph_ok_ = true;
-                } else {
-                    if (api_->cuGraphDestroy) api_->cuGraphDestroy(g);
-                }
-            } else {
-                if (g && api_->cuGraphDestroy) api_->cuGraphDestroy(g);
-            }
-        }
-    }
+    build_graph(gi, n_tokens, lm, long_ctx, 0u);
+    const auto t0_wall = std::chrono::steady_clock::now();
     if (exec_[gi]) {
         if (auto r = check(api_->cuGraphLaunch(exec_[gi], st), "cuGraphLaunch"); !r) return r;
     } else {
         if (auto r = enqueue_step(n_tokens, lm, long_ctx, 0u); !r) return r;
     }
     if (auto r = check(api_->cuStreamSynchronize(st), "step sync"); !r) return r;
+    if (exec_[gi] && n_tokens == 1u) pf_.sample(gi, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0_wall).count());
     if (prof_enabled_ && n_tokens == 1u) flush_prof(prof_dec_);
     if (out_argmax) {
         for (uint32_t i = 0; i < lm_m; ++i) out_argmax[i] = host_argmax_[i];
@@ -1585,34 +1603,15 @@ Result<void> CudaQwen35Decoder::step_prefix(const float* x, uint32_t n_tokens, u
     std::memcpy(host_x_, x, x_bytes);
     CUstream st = be_->stream();
 
-    const char* genv = std::getenv("RI_CUDA_GRAPH");
-    const bool graphs_ok = !prof_enabled_ && !(genv && genv[0] == '0');
-    if (graphs_ok && !exec_[gi] && !graph_tried_[gi] && api_->cuStreamBeginCapture && api_->cuStreamEndCapture &&
-        api_->cuGraphInstantiateWithFlags && api_->cuGraphLaunch) {
-        graph_tried_[gi] = true;
-        CUgraph g = nullptr;
-        CUgraphExec ge = nullptr;
-        if (api_->cuStreamBeginCapture(st, CU_STREAM_CAPTURE_MODE_THREAD_LOCAL) == CUDA_SUCCESS) {
-            auto er = enqueue_step(n_tokens, 0u, long_ctx, 1u);
-            if (api_->cuStreamEndCapture(st, &g) == CUDA_SUCCESS && g && er) {
-                if (api_->cuGraphInstantiateWithFlags(&ge, g, 0) == CUDA_SUCCESS && ge) {
-                    graph_[gi] = g;
-                    exec_[gi] = ge;
-                    graph_ok_ = true;
-                } else {
-                    if (api_->cuGraphDestroy) api_->cuGraphDestroy(g);
-                }
-            } else {
-                if (g && api_->cuGraphDestroy) api_->cuGraphDestroy(g);
-            }
-        }
-    }
+    build_graph(gi, n_tokens, 0u, long_ctx, 1u);
+    const auto t0_wall = std::chrono::steady_clock::now();
     if (exec_[gi]) {
         if (auto r = check(api_->cuGraphLaunch(exec_[gi], st), "cuGraphLaunch prefix"); !r) return r;
     } else {
         if (auto r = enqueue_step(n_tokens, 0u, long_ctx, 1u); !r) return r;
     }
     if (auto r = check(api_->cuStreamSynchronize(st), "step_prefix sync"); !r) return r;
+    if (exec_[gi] && n_tokens == 1u) pf_.sample(gi, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0_wall).count());
     if (prof_enabled_ && n_tokens == 1u) flush_prof(prof_dec_);
     std::memcpy(out_hidden, host_x_, x_bytes);
     return {};
@@ -1658,28 +1657,7 @@ Result<void> CudaQwen35Decoder::step_head(const float* hidden, uint32_t n_tokens
     std::memcpy(host_x_, x_src, size_t(lm_m) * d_.n_embd * 4ull);
     CUstream st = be_->stream();
 
-    const char* genv = std::getenv("RI_CUDA_GRAPH");
-    const bool graphs_ok = !prof_enabled_ && !(genv && genv[0] == '0');
-    if (graphs_ok && !exec_[gi] && !graph_tried_[gi] && api_->cuStreamBeginCapture && api_->cuStreamEndCapture &&
-        api_->cuGraphInstantiateWithFlags && api_->cuGraphLaunch) {
-        graph_tried_[gi] = true;
-        CUgraph g = nullptr;
-        CUgraphExec ge = nullptr;
-        if (api_->cuStreamBeginCapture(st, CU_STREAM_CAPTURE_MODE_THREAD_LOCAL) == CUDA_SUCCESS) {
-            auto er = enqueue_step(n_tokens, lm, false, 2u);
-            if (api_->cuStreamEndCapture(st, &g) == CUDA_SUCCESS && g && er) {
-                if (api_->cuGraphInstantiateWithFlags(&ge, g, 0) == CUDA_SUCCESS && ge) {
-                    graph_[gi] = g;
-                    exec_[gi] = ge;
-                    graph_ok_ = true;
-                } else {
-                    if (api_->cuGraphDestroy) api_->cuGraphDestroy(g);
-                }
-            } else {
-                if (g && api_->cuGraphDestroy) api_->cuGraphDestroy(g);
-            }
-        }
-    }
+    build_graph(gi, n_tokens, lm, false, 2u);
     if (exec_[gi]) {
         if (auto r = check(api_->cuGraphLaunch(exec_[gi], st), "cuGraphLaunch head"); !r) return r;
     } else {
