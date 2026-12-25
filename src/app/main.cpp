@@ -1489,6 +1489,7 @@ void print_usage() {
         "  raminfer chat                  chat in this window\n"
         "  raminfer web                   chat in your web browser\n"
         "  raminfer serve                 OpenAI-compatible server for other apps (http://127.0.0.1:8080/v1)\n"
+        "  raminfer share                 use your model from anywhere, with an API key (Cloudflare tunnel)\n"
         "  (add --help after any of these for options, e.g. raminfer chat --help)\n"
         "\n"
         "Tools:\n"
@@ -1565,6 +1566,7 @@ int main(int argc, char** argv) {
     if (cmd == "bench") return cmd_bench(argc, argv);
     if (cmd == "serve" || cmd == "server") return cmd_serve(argc, argv, false);
     if (cmd == "web") return cmd_serve(argc, argv, true);
+    if (cmd == "share") return cmd_share(argc, argv);
     if (cmd == "chat") return cmd_chat(argc, argv);
     if (cmd == "pull" || cmd == "download") return cmd_pull(argc, argv);
     if (cmd == "pull-mtp") return cmd_pull_mtp(argc, argv);

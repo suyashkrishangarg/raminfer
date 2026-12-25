@@ -156,15 +156,14 @@ std::string read_whole_file(const fs::path& p) {
 bool write_private_file(const fs::path& p, const std::string& body) {
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
-    {
-        std::ofstream o(p, std::ios::binary | std::ios::trunc);
-        o << body;
-        if (!o.flush()) return false;
-    }
+    std::ofstream o(p, std::ios::binary | std::ios::trunc);
+    if (!o) return false;
 #ifndef _WIN32
-    fs::permissions(p, fs::perms::owner_read | fs::perms::owner_write, ec);
+    fs::permissions(p, fs::perms::owner_read | fs::perms::owner_write, ec); // before the secret is in it
+    if (ec) return false;
 #endif
-    return true;
+    o << body;
+    return static_cast<bool>(o.flush());
 }
 
 bool save_library(const ModelLibrary& lib) {
@@ -217,6 +216,9 @@ std::vector<std::pair<fs::path, int>> app_model_dirs() { // {folder, how deep to
 }
 
 } // namespace
+
+std::filesystem::path raminfer_config_dir() { return config_dir(); }
+bool write_user_only_file(const std::filesystem::path& p, const std::string& body) { return write_private_file(p, body); }
 
 bool is_model_file_path(const std::string& path) { return is_model_file(u8path(path)); }
 

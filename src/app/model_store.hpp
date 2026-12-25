@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cctype>
 #include <atomic>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -88,6 +89,10 @@ bool is_model_file_path(const std::string& path);
 std::string pick_model_path_dialog(bool folder);
 // Opens the file manager at `path` (the file selected), or at the folder itself.
 bool reveal_in_file_manager(const std::string& path);
+// raminfer's settings folder: %APPDATA%\raminfer or ~/.config/raminfer ("" if unknown).
+std::filesystem::path raminfer_config_dir();
+// Writes a file that only this user can read (keys). False on failure.
+bool write_user_only_file(const std::filesystem::path& p, const std::string& body);
 // Hugging Face access token (for private and gated repositories). Looked up in this order: the HF_TOKEN (or
 // HUGGING_FACE_HUB_TOKEN) environment variable, the one saved with `raminfer login` / the web page
 // (%APPDATA%\raminfer\hf_token), and the Hugging Face CLI's own (~/.cache/huggingface/token). It is only ever sent

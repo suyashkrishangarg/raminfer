@@ -123,7 +123,7 @@ add_custom_command(
     COMMENT "Embedding the llama.cpp web UI"
     VERBATIM)
 
-add_executable(raminfer src/app/main.cpp src/app/server.cpp src/app/api_compat.cpp src/app/engine.cpp src/app/chat_cli.cpp src/app/model_store.cpp
+add_executable(raminfer src/app/main.cpp src/app/server.cpp src/app/api_compat.cpp src/app/engine.cpp src/app/chat_cli.cpp src/app/model_store.cpp src/app/share.cpp
                ${LLAMA_UI_CPP})
 target_include_directories(raminfer PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_include_directories(raminfer PRIVATE ${CMAKE_BINARY_DIR}/generated)
@@ -165,3 +165,6 @@ target_link_libraries(test_asr PRIVATE winfer_core)
 add_executable(test_chat tests/test_chat.cpp src/app/engine.cpp)
 target_include_directories(test_chat PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_chat PRIVATE winfer_core)
+
+# A stand-in for cloudflared, for tests/test_share.py (built only when asked for).
+add_executable(fake_cloudflared EXCLUDE_FROM_ALL tests/fake_cloudflared.cpp)

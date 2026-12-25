@@ -4,6 +4,8 @@
 #include "jit_x86/cpu_probe.hpp"
 #include "models/qwen35.hpp"
 
+#include "app/share.hpp"
+
 #include <cstdint>
 #include <string>
 
@@ -35,6 +37,8 @@ struct ServeOptions {
     IsaTier       max_isa = IsaTier::AVX10_2;
     Qwen35MemMode mem_mode = Qwen35MemMode::Auto;
     vk::GpuMode   gpu_mode = vk::GpuMode::Auto;
+    std::string   api_key;               // needed for everything but the web page and /health (--api-key; empty = open)
+    const ShareOptions* share = nullptr; // `raminfer share`: also start the remote gateway and tunnel
 };
 
 // Runs the OpenAI-compatible HTTP server (and chat web page) until the process is killed.
@@ -42,6 +46,7 @@ struct ServeOptions {
 int run_server(const ServeOptions& opt);
 
 // `serve` (web = false) and `web` (web = true: also opens the browser) command lines.
-int cmd_serve(int argc, char** argv, bool web);
+// `share`: set by `raminfer share`.
+int cmd_serve(int argc, char** argv, bool web, const ShareOptions* share = nullptr);
 
 } // namespace winfer

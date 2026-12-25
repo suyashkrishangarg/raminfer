@@ -33,12 +33,20 @@ private:
 
     char peek() const { return pos_ < s_.size() ? s_[pos_] : '\0'; }
 
+    int depth_ = 0;
+    static constexpr int kMaxDepth = 256; // the parser recurses: "[[[[..." must not overflow the stack
+
     Result<JsonValue> parse_value() {
         skip_ws();
         if (pos_ >= s_.size()) return fail("Unexpected EOF in JSON");
         char c = s_[pos_];
-        if (c == '{') return parse_object();
-        if (c == '[') return parse_array();
+        if (c == '{' || c == '[') {
+            if (depth_ >= kMaxDepth) return fail("JSON is nested too deeply");
+            ++depth_;
+            auto v = c == '{' ? parse_object() : parse_array();
+            --depth_;
+            return v;
+        }
         if (c == '"') {
             auto str = parse_string();
             if (!str) return str.error();
