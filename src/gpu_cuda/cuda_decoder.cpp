@@ -455,6 +455,7 @@ Result<void> CudaDenseDecoder::launch(CUfunction f, unsigned grid_x, unsigned gr
 }
 
 Result<void> CudaDenseDecoder::gemv_q8(CUdeviceptr x, CUdeviceptr w, CUdeviceptr y, uint32_t m, uint32_t n, uint32_t k) {
+    if (m > kMaxBatch && be_->has_q8_gemm()) return be_->q8_gemm(x, w, y, m, n, k);
     if (m > kMaxBatch && (f_gemm_tc_ || f_gemm_)) {
         void* args[] = {&x, &w, &y, &m, &n, &k};
         return launch(f_gemm_tc_ ? f_gemm_tc_ : f_gemm_, (n + 63u) / 64u, (m + 63u) / 64u, 256, args);
@@ -623,6 +624,8 @@ Result<void> CudaDenseDecoder::enqueue_step(uint32_t m, uint32_t logits_mode, bo
                     if (auto r = launch(f_attn_split_, n_kv, m, 256, aargs, ns); !r) return r;
                     void* cargs[] = {&attn_split_, &attn_, &pos_, &n_head, &hd, &ns};
                     if (auto r = launch(f_attn_comb_, n_head, m, hd, cargs); !r) return r;
+                } else if (m > kMaxBatch && be_->has_attn_tc(hd)) {
+                    if (auto r = be_->attn_prefill_tc(qkv_, kc, vc, attn_, pos_, m, n_head, n_kv, hd, max_ctx, scale); !r) return r;
                 } else if (m > kMaxBatch && f_attn_prefill_ && (n_head / n_kv) <= 16u && (16u % (n_head / n_kv)) == 0u) {
                     const uint32_t bq = 32u / (n_head / n_kv);
                     uint32_t ma = m;

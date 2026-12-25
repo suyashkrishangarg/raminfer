@@ -1049,7 +1049,7 @@ Result<void> Qwen35Model::load(const std::wstring& model_path, const Qwen35RunCo
             dec_plan.lm_head = dummy_b;
             dec_plan.lm_head_type = output_w_.type;
             dec_plan.allow_prefix = true;
-            const uint32_t max_c = (std::min<uint32_t>)(max_ctx, 256u);
+            const uint32_t max_c = (std::min<uint32_t>)(max_ctx, gpu_->cuda()->prefill_chunk());
             const uint32_t want_chunk = (std::max<uint32_t>)(8u, (std::min<uint32_t>)(cfg.prefill_chunk > 0 ? cfg.prefill_chunk : max_c, max_c));
             dec_plan.max_prefill_batch = want_chunk;
             if (snap.has_dxgi_gpu && snap.dxgi_budget > (128ull << 20)) {
@@ -1135,7 +1135,7 @@ Result<void> Qwen35Model::load(const std::wstring& model_path, const Qwen35RunCo
             q35_plan.signs_ff = signs_for(cfg_.n_ff);
             q35_plan.signs_di = signs_for(cfg_.ssm_d_inner);
             q35_plan.signs_qdim = signs_for(cfg_.n_head * cfg_.head_dim);
-            const uint32_t max_c = (std::min<uint32_t>)(max_ctx, 256u);
+            const uint32_t max_c = (std::min<uint32_t>)(max_ctx, gpu_->cuda()->prefill_chunk());
             const uint32_t want_chunk = (std::max<uint32_t>)(8u, (std::min<uint32_t>)(cfg.prefill_chunk > 0 ? cfg.prefill_chunk : max_c, max_c));
             q35_plan.max_prefill_batch = want_chunk;
             if (snap.has_dxgi_gpu && snap.dxgi_budget > (128ull << 20)) {

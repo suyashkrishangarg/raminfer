@@ -184,7 +184,7 @@ struct ScratchLayout {
     size_t b_elems = 0;
     size_t c_elems = 0;
     size_t d_elems = 0;
-    size_t q8k_max_k = 0;
+    size_t ctl_elems = 0, q8k_max_k = 0;
 };
 
 ScratchLayout compute_scratch_layout(const Qwen35DecoderDesc& d) {
@@ -199,6 +199,7 @@ ScratchLayout compute_scratch_layout(const Qwen35DecoderDesc& d) {
     const bool need_qkv_pack = has_unfused_full_attn(d, d.n_layer);
     s.d_elems = (std::max)({q_dim, 2u * Hv, need_qkv_pack ? qkv_full_max : 0});
     s.q8k_max_k = (std::max)({E, F, Di, q_dim});
+    s.ctl_elems = Hv * 34u; // 544 floats per head and 16 tokens
     return s;
 }
 
@@ -207,7 +208,7 @@ uint64_t fixed_non_layer_bytes(const Qwen35DecoderDesc& d, uint32_t max_batch, b
     const uint64_t E = d.n_embd, F = d.moe ? d.n_ff_shexp : d.n_ff, hd = d.head_dim;
     const uint64_t Di = d.ssm_d_inner, q_dim = uint64_t(d.n_head) * hd;
     const uint64_t split_floats = uint64_t(CudaQwen35Decoder::kAttnSplits) * d.n_head * (hd + 2ull);
-    const uint64_t batch_acts = (3ull * E + s.a_elems + s.b_elems + s.c_elems + s.d_elems) * max_batch * 4ull;
+    const uint64_t batch_acts = (3ull * E + s.a_elems + s.b_elems + s.c_elems + s.d_elems + s.ctl_elems) * max_batch * 4ull;
     const uint64_t small_acts = (split_floats + d.vocab + CudaQwen35Decoder::kArgmaxBlocks * 2ull + 1ull) *
                                 CudaQwen35Decoder::kMaxBatch * 4ull + (d.rotary_dim / 2ull + 64ull) * 4ull;
     const uint64_t q8_d_elems = any_pq2 ? (s.q8k_max_k / 32ull) : (s.q8k_max_k / 256ull);
@@ -488,6 +489,13 @@ Result<void> CudaQwen35Decoder::init(CudaBackend& be, const Qwen35DecoderDesc& d
         p = alloc(mb * sl.a_elems * 4ull); if (!p) return p.error(); buf_a_ = *p;
         p = alloc(mb * sl.b_elems * 4ull); if (!p) return p.error(); buf_b_ = *p;
         p = alloc(mb * sl.c_elems * 4ull); if (!p) return p.error(); buf_c_ = *p;
+        if (sl.ctl_elems > 0 && mb > kMaxBatch && !std::getenv("RI_CUDA_NO_GDN_CHUNK")) {
+            p = alloc(((mb + 15u) & ~size_t(15u)) * sl.ctl_elems * 4ull); if (!p) return p.error(); gdn_ctl_ = *p;
+            for (auto [f, nm] : {std::pair{&f_conv_prompt_, "ssm_conv_prompt_f32"}, std::pair{&f_conv_state_, "ssm_conv_state_f32"},
+                                 std::pair{&f_gdn_ctl_, "gdn_chunk_ctl_f32"}, std::pair{&f_gdn_apply_, "gdn_chunk_apply_f32"}}) {
+                auto fn = be.function(nm); if (!fn) return fn.error(); *f = *fn;
+            }
+        }
         p = alloc(mb * sl.d_elems * 4ull); if (!p) return p.error(); buf_d_ = *p;
         const size_t split_floats = size_t(kAttnSplits) * d.n_head * (hd + 2ull);
         p = alloc(size_t(kMaxBatch) * split_floats * 4ull); if (!p) return p.error(); attn_split_ = *p;
@@ -919,6 +927,7 @@ Result<void> CudaQwen35Decoder::launch(CUfunction f, unsigned grid_x, unsigned g
 }
 
 Result<void> CudaQwen35Decoder::gemv_q8(CUdeviceptr x, CUdeviceptr w, CUdeviceptr y, uint32_t m, uint32_t n, uint32_t k) {
+    if (m > kMaxBatch && be_->has_q8_gemm()) return be_->q8_gemm(x, w, y, m, n, k);
     if (m > kMaxBatch && (f_gemm_tc_ || f_gemm_)) {
         void* args[] = {&x, &w, &y, &m, &n, &k};
         return launch(f_gemm_tc_ ? f_gemm_tc_ : f_gemm_, (n + 63u) / 64u, (m + 63u) / 64u, 256, args);
@@ -1162,13 +1171,26 @@ Result<void> CudaQwen35Decoder::enqueue_layer_attn(uint32_t l, uint32_t m, bool 
                 CUdeviceptr conv_state = recr_conv_ + size_t(lr) * recr_conv_layer_elems_ * 4;
                 CUdeviceptr s_state = recr_s_ + size_t(lr) * recr_s_layer_elems_ * 4;
                 const unsigned conv_blocks = 2u * Hk + (C - 2u * Hk * S + 127u) / 128u;
-                {
+                const bool chunked = m > kMaxBatch && gdn_ctl_ != 0;
+                if (chunked) {
+                    CUdeviceptr wc = L.ssm_conv;
+                    void* cargs[] = {&qkv_in, &wc, &conv_state, &buf_b_, &m, &C, &Hk, &qkv_stride, &eps};
+                    if (auto r = launch(f_conv_prompt_, conv_blocks, (m + 7u) / 8u, 128, cargs); !r) return r;
+                    void* sargs[] = {&qkv_in, &conv_state, &m, &C, &qkv_stride};
+                    if (auto r = launch(f_conv_state_, (C + 127u) / 128u, 1, 128, sargs); !r) return r;
+                } else {
                     CUdeviceptr wc = L.ssm_conv;
                     void* cargs[] = {&qkv_in, &wc, &conv_state, &buf_b_, &m, &C, &Hk, &S, &qkv_stride, &eps};
                     if (auto r = launch(f_conv_silu_, conv_blocks, 1, 128, cargs); !r) return r;
                 }
                 mark(2);
-                {
+                if (chunked) {
+                    CUdeviceptr sdt = L.ssm_dt, sa = L.ssm_a;
+                    void* c1[] = {&buf_b_, &alpha_in, &beta_in, &sdt, &sa, &gdn_ctl_, &m, &C, &Hk, &ab_stride};
+                    if (auto r = launch(f_gdn_ctl_, Hv, (m + 15u) / 16u, 256, c1); !r) return r;
+                    void* c2[] = {&buf_b_, &gdn_ctl_, &s_state, &buf_c_, &m, &C, &Di, &Hk};
+                    if (auto r = launch(f_gdn_apply_, Hv, 8, 128, c2); !r) return r;
+                } else {
                     CUdeviceptr sdt = L.ssm_dt, sa = L.ssm_a;
                     void* gargs[] = {&buf_b_, &alpha_in, &beta_in, &sdt, &sa, &s_state, &s_state, &buf_c_,
                                      &m, &C, &Di, &Hk, &Hv, &ab_stride};
@@ -1260,7 +1282,9 @@ Result<void> CudaQwen35Decoder::enqueue_layer_attn(uint32_t l, uint32_t m, bool 
                 mark(6);
 
                 const unsigned gqa = n_head / n_kv;
-                if (m > kMaxBatch && f_attn_prefill_ && gqa <= 16u && (16u % gqa) == 0u) {
+                if (m > kMaxBatch && be_->has_attn_tc(hd)) {
+                    if (auto r = be_->attn_prefill_tc(buf_b_, kc, vc, buf_c_, pos_, m, n_head, n_kv, hd, max_ctx, scale); !r) return r;
+                } else if (m > kMaxBatch && f_attn_prefill_ && gqa <= 16u && (16u % gqa) == 0u) {
                     const unsigned bq = 32u / gqa;
                     void* aargs[] = {&buf_b_, &kc, &vc, &buf_c_, &pos_, &m, &n_head, &n_kv, &max_ctx, &scale};
                     if (auto r = launch(f_attn_prefill_, n_kv, (m + bq - 1u) / bq, 512, aargs); !r) return r;

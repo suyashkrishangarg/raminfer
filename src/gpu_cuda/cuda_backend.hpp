@@ -65,6 +65,17 @@ public:
     Result<void> make_current() const;
     // Kernel by name from any embedded module (matmul.cu, decode.cu).
     Result<CUfunction> function(const char* name) const;
+    // Y[m][n] = X[m][k] W^T for a Q8_0 P_ROWPANEL8 matrix with the fastest prompt kernel of this GPU (compute_80+);
+    // bit-identical to the q8p8_gemm_tc kernel. Falls back to that kernel for unusual shapes.
+    bool has_q8_gemm() const { return fn_q8_async_ != nullptr; }
+    Result<void> q8_gemm(CUdeviceptr x, CUdeviceptr w, CUdeviceptr y, uint32_t m, uint32_t n, uint32_t k);
+    // Tensor Core prompt attention (compute_80+): m query tokens over the BF16 KV cache. Same buffers as the
+    // attn_prefill_hd* kernels. The block size adapts to the model's head count and this GPU's size.
+    // Prompt tokens per GPU batch: tensor core kernels need larger batches than the older ones to fill the GPU.
+    uint32_t prefill_chunk() const;
+    bool has_attn_tc(uint32_t head_dim) const { return attn_tc_for(head_dim) != nullptr; }
+    Result<void> attn_prefill_tc(CUdeviceptr q, CUdeviceptr k, CUdeviceptr v, CUdeviceptr out, CUdeviceptr pos, uint32_t m,
+                                 uint32_t n_head, uint32_t n_kv, uint32_t head_dim, uint32_t max_ctx, float scale);
     // Lets matmul_*() reuse weights another component already holds in VRAM (keyed by host pointer, not owned:
     // never evicted or freed here). Dropping them also recomputes the weight-cache budget from free VRAM.
     void register_external_weight(const void* host, CUdeviceptr dev, size_t bytes);
@@ -82,6 +93,17 @@ private:
         std::list<const void*>::iterator lru_it;
     };
 
+    struct AttnTc {
+        uint32_t head_dim = 0;
+        uint32_t max_warps = 0; // largest block this GPU's shared memory allows (16 query tokens per warp)
+        CUfunction fn = nullptr;
+    };
+    const AttnTc* attn_tc_for(uint32_t head_dim) const {
+        for (const AttnTc& a : attn_tc_)
+            if (a.fn && a.head_dim == head_dim) return &a;
+        return nullptr;
+    }
+
     Result<void> ensure(DevBuf& b, size_t bytes);
     Result<void> ensure_host(size_t bytes);
     Result<CUdeviceptr> weight_on_device(const void* host, size_t bytes, bool static_weight);
@@ -96,7 +118,9 @@ private:
     CUcontext ctx_ = nullptr;
     CUmodule mod_ = nullptr;
     CUmodule mod_decode_ = nullptr, mod_qwen35_ = nullptr;
-    CUmodule mod_sm80_ = nullptr;
+    CUmodule mod_sm80_ = nullptr, mod_attn_sm80_ = nullptr, mod_gemm_sm80_ = nullptr;
+    CUfunction fn_q8_act_ = nullptr, fn_q8_async_ = nullptr, fn_q8_tc_ = nullptr;
+    AttnTc attn_tc_[3];
     CUstream stream_ = nullptr;
     CUfunction fn_q8p8_gemm_ = nullptr, fn_q8p8_gemv_ = nullptr, fn_f32_gemm_ = nullptr;
     CUfunction fn_kq_[3]{};
@@ -106,7 +130,7 @@ private:
     double last_kernel_ms_ = 0.0;
     CudaDeviceInfo info_;
 
-    DevBuf x_buf_, y_buf_, w_scratch_;
+    DevBuf x_buf_, y_buf_, w_scratch_, act_buf_;
     void* host_stage_ = nullptr; // pinned staging for X uploads and Y downloads
     size_t host_stage_bytes_ = 0;
 

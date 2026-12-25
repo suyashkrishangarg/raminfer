@@ -969,6 +969,11 @@ void test_decode_kernels(cuda::CudaBackend& cb) {
             CHECK(api->cuLaunchKernel(fp, pn_kv, (pm + bq - 1u) / bq, 1, 512, 1, 1, 0, st, pa, nullptr) == cuda::CUDA_SUCCESS, "ap test");
             dn(po_d.data(), dpo_d, po_d.size() * 4); dn(po_p.data(), dpo_p, po_p.size() * 4);
             CHECK(rel_err(po_p, po_d) < 1e-4f, "attn_prefill mismatch vs attn_decode");
+            if (cb.has_attn_tc(thd)) { // tensor core version (FP16 operands)
+                CHECK(static_cast<bool>(cb.attn_prefill_tc(dpq, dpk, dpv, dpo_p, dpp, pm, pn_head, pn_kv, thd, p_mctx, psc)), "attn tc");
+                dn(po_p.data(), dpo_p, po_p.size() * 4);
+                CHECK(rel_err(po_p, po_d) < 2e-3f, "attn_prefill_tc mismatch vs attn_decode");
+            }
             api->cuMemFree(dpq); api->cuMemFree(dpk); api->cuMemFree(dpv);
             api->cuMemFree(dpo_d); api->cuMemFree(dpo_p); api->cuMemFree(dpp);
         }
@@ -1272,6 +1277,19 @@ void test_qwen35_kernels(cuda::CudaBackend& cb) {
         CHECK(rel_err(cout_gpu, cout_ref) < 1e-5f, "ssm_conv_silu_l2norm_f32 M=23 mismatch");
         CHECK(rel_err(conv_gpu, conv_ref) < 1e-6f, "ssm_conv state M=23 mismatch");
 
+        {   // prompt version: same output and state
+            cuda::CUfunction f_cp = fn("ssm_conv_prompt_f32"), f_st = fn("ssm_conv_state_f32");
+            up(dcs, conv0.data(), conv0.size() * 4);
+            void* pa[] = {&dx, &dwc, &dcs, &dco, &M, &C, &Hk, &x_stride, &eps};
+            CHECK(api->cuLaunchKernel(f_cp, cblk, (M + 7u) / 8u, 1, 128, 1, 1, 0, st, pa, nullptr) == cuda::CUDA_SUCCESS, "conv prompt");
+            void* sa_[] = {&dx, &dcs, &M, &C, &x_stride};
+            CHECK(api->cuLaunchKernel(f_st, (C + 127u) / 128u, 1, 1, 128, 1, 1, 0, st, sa_, nullptr) == cuda::CUDA_SUCCESS, "conv state");
+            dn(cout_gpu.data(), dco, M * C * 4);
+            dn(conv_gpu.data(), dcs, 3u * C * 4);
+            CHECK(rel_err(cout_gpu, cout_ref) < 1e-5f, "ssm_conv_prompt_f32 M=23 mismatch");
+            CHECK(rel_err(conv_gpu, conv_ref) < 1e-6f, "ssm_conv_state_f32 M=23 mismatch");
+        }
+
         // CPU GDN reference
         std::vector<float> s0(Hv * S * S), s_ref, gout_ref(M * Di);
         for (float& v : s0) v = dist(rng) * 0.25f;
@@ -1322,6 +1340,22 @@ void test_qwen35_kernels(cuda::CudaBackend& cb) {
         CHECK(rel_err(go_bat, gout_ref) < 1e-5f, "gdn_head_step_f32 M=23 vs CPU ref");
         CHECK(rel_err(s_bat, s_ref) < 1e-5f, "gdn_head_step_f32 state M=23 vs CPU ref");
         CHECK(rel_err(go_bat, go_seq) < 1e-6f && rel_err(s_bat, s_seq) < 1e-6f, "gdn_head_step_f32 M=23 vs 23xM=1 mismatch");
+
+        {   // chunked prompt version (M=23: one full chunk and one partial)
+            cuda::CUfunction f_ctl = fn("gdn_chunk_ctl_f32"), f_app = fn("gdn_chunk_apply_f32");
+            const uint32_t nck = (M + 15u) / 16u;
+            cuda::CUdeviceptr dctl = alloc(size_t(Hv) * nck * 544u * 4u);
+            up(ds_bat, s0.data(), s0.size() * 4);
+            void* c1[] = {&dco, &dal, &dbe, &ddt, &dsa, &dctl, &M, &C, &Hk, &ab_stride};
+            CHECK(api->cuLaunchKernel(f_ctl, Hv, nck, 1, 256, 1, 1, 0, st, c1, nullptr) == cuda::CUDA_SUCCESS, "gdn ctl");
+            void* c2[] = {&dco, &dctl, &ds_bat, &dgo_bat, &M, &C, &Di, &Hk};
+            CHECK(api->cuLaunchKernel(f_app, Hv, 8, 1, 128, 1, 1, 0, st, c2, nullptr) == cuda::CUDA_SUCCESS, "gdn apply");
+            dn(go_bat.data(), dgo_bat, M * Di * 4); dn(s_bat.data(), ds_bat, s0.size() * 4);
+            std::printf("  gdn chunked vs CPU ref: out %.1e state %.1e\n", rel_err(go_bat, gout_ref), rel_err(s_bat, s_ref));
+            CHECK(rel_err(go_bat, gout_ref) < 1e-5f, "gdn_chunk_apply_f32 vs CPU ref");
+            CHECK(rel_err(s_bat, s_ref) < 1e-5f, "gdn_chunk_apply_f32 state vs CPU ref");
+            api->cuMemFree(dctl);
+        }
 
         // gdn_gated_rmsnorm_q8k vs CPU + quantize_q8k_f32
         cuda::CUfunction f_gn = fn("gdn_gated_rmsnorm_f32"), f_gnq = fn("gdn_gated_rmsnorm_q8k"), f_q8k = fn("quantize_q8k_f32");

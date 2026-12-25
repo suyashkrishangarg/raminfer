@@ -96,6 +96,282 @@ ssm_conv_silu_l2norm_f32(const float* __restrict__ x_all, const float* __restric
     }
 }
 
+// Prompt version of ssm_conv_silu_l2norm_f32: tokens are independent once their 3 predecessors are known, so each block
+// takes 128 channels x 8 tokens. Reads conv_state for the first tokens; ssm_conv_state_f32 stores the new state after.
+// Grid: (2 * Hk + (C - 2 * Hk * 128 + 127) / 128, ceil(M / 8)), block = 128.
+extern "C" __global__ void __launch_bounds__(128)
+ssm_conv_prompt_f32(const float* __restrict__ x_all, const float* __restrict__ w_conv,
+                    const float* __restrict__ conv_state, float* __restrict__ cout,
+                    u32 M, u32 C, u32 Hk, u32 x_stride, float eps) {
+    __shared__ float sh[4][32];
+    const u32 b = blockIdx.x, tid = threadIdx.x, wid = tid >> 5, lane = tid & 31u, t0 = blockIdx.y * 8u;
+    const u32 c = b * 128u + tid;
+    const bool active = (c < C), is_qk = (b < 2u * Hk);
+    const float extra_scale = (b < Hk) ? rsqrtf(128.0f) : 1.0f;
+    float w[4] = {0.0f, 0.0f, 0.0f, 0.0f}, x[11], y[8];
+    if (active) {
+        const float* wp = w_conv + (u64)(c >> 3) * 32u + (c & 7u);
+#pragma unroll
+        for (u32 i = 0; i < 4; ++i) w[i] = wp[i * 8u];
+    }
+#pragma unroll
+    for (u32 i = 0; i < 11; ++i) { // x[i] = input of token t0 - 3 + i
+        x[i] = 0.0f;
+        const u32 t3 = t0 + i;     // token + 3
+        if (active && t3 < M + 3u) x[i] = (t3 < 3u) ? conv_state[(u64)t3 * C + c] : x_all[(u64)(t3 - 3u) * x_stride + c];
+    }
+    float sq[8];
+#pragma unroll
+    for (u32 i = 0; i < 8; ++i) {
+        const float s = fmaf(x[i + 3], w[3], fmaf(x[i + 2], w[2], fmaf(x[i + 1], w[1], x[i] * w[0])));
+        y[i] = s / (1.0f + expf(-s));
+        sq[i] = y[i] * y[i];
+    }
+    if (is_qk) {
+        // 8 warp sums at once: halving steps leave sum (lane & 7) on each lane, then two plain steps finish it.
+#pragma unroll
+        for (u32 h = 4; h >= 1; h >>= 1)
+#pragma unroll
+            for (u32 i = 0; i < h; ++i) {
+                const float keep = (lane & h) ? sq[i + h] : sq[i], send = (lane & h) ? sq[i] : sq[i + h];
+                sq[i] = keep + __shfl_xor_sync(0xffffffffu, send, h);
+            }
+        sq[0] += __shfl_xor_sync(0xffffffffu, sq[0], 8u);
+        sq[0] += __shfl_xor_sync(0xffffffffu, sq[0], 16u);
+        sh[wid][lane] = sq[0];
+        __syncthreads();
+#pragma unroll
+        for (u32 i = 0; i < 8; ++i) {
+            const float ss = (sh[0][i] + sh[2][i]) + (sh[1][i] + sh[3][i]);
+            y[i] *= extra_scale / fmaxf(sqrtf(ss), eps);
+        }
+    }
+#pragma unroll
+    for (u32 i = 0; i < 8; ++i)
+        if (active && t0 + i < M) cout[(u64)(t0 + i) * C + c] = y[i];
+}
+
+// The last 3 inputs become the conv state. Requires M >= 3. Grid: (ceil(C / 128), 1), block = 128.
+extern "C" __global__ void __launch_bounds__(128)
+ssm_conv_state_f32(const float* __restrict__ x_all, float* __restrict__ conv_state, u32 M, u32 C, u32 x_stride) {
+    const u32 c = blockIdx.x * 128u + threadIdx.x;
+    if (c >= C) return;
+#pragma unroll
+    for (u32 i = 0; i < 3; ++i) conv_state[(u64)i * C + c] = x_all[(u64)(M - 3u + i) * x_stride + c];
+}
+
+// ---- Chunked DeltaNet for prompts --------------------------------------------------------------------------------
+// The recurrence of one head (state S, 128 x 128; d = decay, b = beta):
+//     S = d_t S;  delta_t = b_t (v_t - S k_t);  S += delta_t k_t^T;  out_t = S q_t
+// is linear in S, so 16 tokens can be advanced together. With D(i, j) = d_{j+1} ... d_i and prefix_i = D(i, -1):
+//     delta = (I + L)^-1 diag(b) (v_i - prefix_i S0 k_i),   L_ij = b_i D(i, j) k_i.k_j  (j < i)
+//     out_i = prefix_i S0 q_i + sum_{j <= i} D(i, j) (q_i.k_j) delta_j
+//     S     = prefix_15 S0 + sum_j D(15, j) delta_j k_j^T
+// gdn_chunk_ctl_f32 prepares the 16 x 16 matrices of every (head, chunk) in parallel; gdn_chunk_apply_f32 walks the
+// chunks. Everything stays FP32: the same arithmetic as gdn_head_step_f32 up to rounding order.
+#define GDN_CK 16u
+#define GDN_ROWS 4 // state rows per warp
+#define GDN_CTL 544u // floats per (head, chunk): solve[j][i], mqk[j][i], prefix[i], suffix[i]
+
+// Grid = (Hv, ceil(M / 16)), block = 256: thread (i, j) = one pair of tokens.
+extern "C" __global__ void __launch_bounds__(256)
+gdn_chunk_ctl_f32(const float* __restrict__ cout, const float* __restrict__ alpha, const float* __restrict__ beta,
+                  const float* __restrict__ ssm_dt, const float* __restrict__ ssm_a, float* __restrict__ ctl,
+                  u32 M, u32 C, u32 Hk, u32 ab_stride) {
+    __shared__ float4 q_sh[32][16], k_sh[32][16]; // [channel / 4][token]: a warp reads one channel group of 16 tokens
+    __shared__ float d_sh[16], b_sh[16], l_sh[16][16];
+    const u32 hv = blockIdx.x, t0 = blockIdx.y * GDN_CK, kh = hv % Hk, tid = threadIdx.x;
+    const u32 nt = (M - t0 < GDN_CK) ? (M - t0) : GDN_CK;
+#pragma unroll
+    for (u32 n = 0; n < 2; ++n) {
+        const u32 t = (tid >> 5) + n * 8u, c4 = tid & 31u;
+        float4 qv = make_float4(0.0f, 0.0f, 0.0f, 0.0f), kv = qv;
+        if (t < nt) {
+            const float* ct = cout + (u64)(t0 + t) * C + kh * 128u + c4 * 4u;
+            qv = *reinterpret_cast<const float4*>(ct);
+            kv = *reinterpret_cast<const float4*>(ct + Hk * 128u);
+        }
+        q_sh[c4][t] = qv;
+        k_sh[c4][t] = kv;
+    }
+    if (tid < 16u) {
+        float d = 1.0f, b = 0.0f; // tokens past the end change nothing
+        if (tid < nt) {
+            const u64 o = (u64)(t0 + tid) * ab_stride + hv;
+            const float al = alpha[o] + ssm_dt[hv];
+            const float sp = (al > 20.0f) ? al : log1pf(expf(al));
+            d = expf(sp * ssm_a[hv]);
+            b = 1.0f / (1.0f + expf(-beta[o]));
+        }
+        d_sh[tid] = d;
+        b_sh[tid] = b;
+    }
+    __syncthreads();
+    const u32 i = tid & 15u, j = tid >> 4;
+    float kk = 0.0f, qk = 0.0f, dij = 1.0f, pre = 1.0f, suf = 1.0f;
+    if (j <= i) {
+#pragma unroll 8
+        for (u32 c = 0; c < 32u; ++c) {
+            const float4 kj = k_sh[c][j], ki = k_sh[c][i], qi = q_sh[c][i];
+            kk = fmaf(ki.x, kj.x, fmaf(ki.y, kj.y, fmaf(ki.z, kj.z, fmaf(ki.w, kj.w, kk))));
+            qk = fmaf(qi.x, kj.x, fmaf(qi.y, kj.y, fmaf(qi.z, kj.z, fmaf(qi.w, kj.w, qk))));
+        }
+    }
+#pragma unroll
+    for (u32 t = 0; t < 16u; ++t) {
+        const float d = d_sh[t];
+        if (t > j && t <= i) dij *= d;
+        if (t <= i) pre *= d;
+        if (t > i) suf *= d;
+    }
+    l_sh[j][i] = (j < i) ? b_sh[i] * dij * kk : 0.0f;
+    float* o = ctl + ((u64)hv * ((M + GDN_CK - 1u) / GDN_CK) + blockIdx.y) * GDN_CTL;
+    o[256u + j * 16u + i] = (j <= i) ? dij * qk : 0.0f;
+    if (j == 0u) {
+        o[512u + i] = pre;
+        o[528u + i] = suf;
+    }
+    __syncthreads();
+    // Column j of (I + L)^-1 diag(b) by forward substitution; one thread per column.
+    if (tid < 16u) {
+        float x[16];
+#pragma unroll
+        for (u32 r = 0; r < 16u; ++r) {
+            float s = (r == tid) ? b_sh[r] : 0.0f;
+#pragma unroll
+            for (u32 e = 0; e < r; ++e) s = fmaf(-l_sh[e][r], x[e], s);
+            x[r] = s;
+            o[tid * 16u + r] = s;
+        }
+    }
+}
+
+// One step of a combined warp sum: lanes with bit H keep the upper half of the values, the others the lower half. A
+// template (not a loop over H) so that p stays in registers.
+template <int H>
+__device__ __forceinline__ void reduce_halving(float (&p)[4][32], u32 lane) {
+    const bool up = (lane & static_cast<u32>(H)) != 0u;
+#pragma unroll
+    for (int n = 0; n < H; ++n)
+#pragma unroll
+        for (int r = 0; r < GDN_ROWS; ++r) {
+            const float keep = up ? p[r][n + H] : p[r][n], send = up ? p[r][n] : p[r][n + H];
+            p[r][n] = keep + __shfl_xor_sync(0xffffffffu, send, H);
+        }
+}
+
+// Grid = (Hv, 8), block = 128: 16 state rows of one head, 4 per warp; lanes hold 4 state columns each.
+extern "C" __global__ void __launch_bounds__(128)
+gdn_chunk_apply_f32(const float* __restrict__ cout, const float* __restrict__ ctl, float* __restrict__ S_io,
+                    float* __restrict__ out, u32 M, u32 C, u32 Di, u32 Hk) {
+    __shared__ float4 q_sh[16][32], k_sh[16][32];
+    __shared__ float v_sh[16][16];           // [token][row]
+    __shared__ float c_sh[GDN_CTL];
+    __shared__ float r_sh[16][16], g_sh[16][16]; // [row][token]: right-hand sides, deltas
+    const u32 hv = blockIdx.x, rg = blockIdx.y, kh = hv % Hk;
+    const u32 tid = threadIdx.x, wid = tid >> 5, lane = tid & 31u, tk = lane & 15u;
+    const u32 n_ck = (M + GDN_CK - 1u) / GDN_CK;
+    float4* sp = reinterpret_cast<float4*>(S_io + (u64)hv * 16384u + (rg * 16u + wid * 4u) * 128u + lane * 4u);
+    float4 s[4] = {sp[0], sp[32], sp[64], sp[96]};
+
+    for (u32 ck = 0; ck < n_ck; ++ck) {
+        const u32 t0 = ck * GDN_CK, nt = (M - t0 < GDN_CK) ? (M - t0) : GDN_CK;
+        const float* cp = ctl + ((u64)hv * n_ck + ck) * GDN_CTL;
+        {
+            float4 qv[4], kv[4];
+            float vv[2] = {0.0f, 0.0f}, cv[4], c2 = 0.0f;
+#pragma unroll
+            for (u32 n = 0; n < 4; ++n) {
+                cv[n] = cp[tid + n * 128u];
+                const u32 t = wid + n * 4u;
+                qv[n] = kv[n] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+                if (t < nt) {
+                    const float* ct = cout + (u64)(t0 + t) * C + kh * 128u + lane * 4u;
+                    qv[n] = *reinterpret_cast<const float4*>(ct);
+                    kv[n] = *reinterpret_cast<const float4*>(ct + Hk * 128u);
+                }
+            }
+#pragma unroll
+            for (u32 n = 0; n < 2; ++n) {
+                const u32 t = (tid >> 4) + n * 8u;
+                if (t < nt) vv[n] = cout[(u64)(t0 + t) * C + 2u * Hk * 128u + hv * 128u + rg * 16u + tk];
+            }
+            if (tid < 32u) c2 = cp[512u + tid];
+            __syncthreads(); // the previous chunk is done with shared memory
+#pragma unroll
+            for (u32 n = 0; n < 4; ++n) {
+                q_sh[wid + n * 4u][lane] = qv[n];
+                k_sh[wid + n * 4u][lane] = kv[n];
+                c_sh[tid + n * 128u] = cv[n];
+            }
+#pragma unroll
+            for (u32 n = 0; n < 2; ++n) v_sh[(tid >> 4) + n * 8u][tk] = vv[n];
+            if (tid < 32u) c_sh[512u + tid] = c2;
+            __syncthreads();
+        }
+        // S0 k_t and S0 q_t of all 16 tokens: per-lane partial sums, then one combined reduction that leaves value
+        // `lane` (0..15: k, 16..31: q) on each lane.
+        float p[GDN_ROWS][32];
+#pragma unroll
+        for (u32 t = 0; t < 16u; ++t) {
+            const float4 k = k_sh[t][lane], q = q_sh[t][lane];
+#pragma unroll
+            for (u32 r = 0; r < GDN_ROWS; ++r) {
+                p[r][t] = fmaf(s[r].x, k.x, fmaf(s[r].y, k.y, fmaf(s[r].z, k.z, s[r].w * k.w)));
+                p[r][16u + t] = fmaf(s[r].x, q.x, fmaf(s[r].y, q.y, fmaf(s[r].z, q.z, s[r].w * q.w)));
+            }
+        }
+        reduce_halving<16>(p, lane);
+        reduce_halving<8>(p, lane);
+        reduce_halving<4>(p, lane);
+        reduce_halving<2>(p, lane);
+        reduce_halving<1>(p, lane);
+        const float pre = c_sh[512u + tk];
+        const u32 row = wid * 4u;
+#pragma unroll
+        for (u32 r = 0; r < GDN_ROWS; ++r)
+            if (lane < 16u) r_sh[row + r][tk] = fmaf(-pre, p[r][0], v_sh[tk][row + r]);
+        __syncwarp();
+        if (lane < 16u) {
+#pragma unroll
+            for (u32 r = 0; r < GDN_ROWS; ++r) {
+                float d = 0.0f;
+#pragma unroll
+                for (u32 j = 0; j < 16u; ++j) d = fmaf(c_sh[j * 16u + tk], r_sh[row + r][j], d);
+                g_sh[row + r][tk] = d;
+            }
+        }
+        __syncwarp();
+        if (lane >= 16u && tk < nt) {
+#pragma unroll
+            for (u32 r = 0; r < GDN_ROWS; ++r) {
+                float o = pre * p[r][0];
+#pragma unroll
+                for (u32 j = 0; j < 16u; ++j) o = fmaf(c_sh[256u + j * 16u + tk], g_sh[row + r][j], o);
+                out[(u64)(t0 + tk) * Di + hv * 128u + rg * 16u + row + r] = o;
+            }
+        }
+        const float last = c_sh[512u + 15u];
+#pragma unroll
+        for (u32 r = 0; r < GDN_ROWS; ++r) { s[r].x *= last; s[r].y *= last; s[r].z *= last; s[r].w *= last; }
+#pragma unroll
+        for (u32 j = 0; j < 16u; ++j) {
+            const float4 k = k_sh[j][lane];
+            const float sf = c_sh[528u + j];
+#pragma unroll
+            for (u32 r = 0; r < GDN_ROWS; ++r) {
+                const float g = sf * g_sh[row + r][j];
+                s[r].x = fmaf(g, k.x, s[r].x);
+                s[r].y = fmaf(g, k.y, s[r].y);
+                s[r].z = fmaf(g, k.z, s[r].z);
+                s[r].w = fmaf(g, k.w, s[r].w);
+            }
+        }
+    }
+#pragma unroll
+    for (u32 r = 0; r < GDN_ROWS; ++r) sp[r * 32u] = s[r];
+}
+
 // Fused DeltaNet recurrent update for S == 128 (supports M == 1 decode and M > 1 batched prefill).
 // Computes decay & beta in registers from (alpha_raw, beta_raw, dt_bias, ssm_a).
 // Each block processes 16 rows of one head hv: Grid = (Hv, 8), block = 256 (8 warps, 2 rows/warp).
