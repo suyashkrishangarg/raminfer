@@ -20,7 +20,7 @@ main() {
     repo=https://github.com/suyashkrishangarg/raminfer/releases
     tarball=raminfer-linux-x64.tar.gz
     dir=${RAMINFER_DIR:-} bin=${RAMINFER_BIN:-} models=${RAMINFER_MODELS:-} version=${RAMINFER_VERSION:-}
-    src= path=1 uninstall=0
+    src='' path=1 uninstall=0
     while [ $# -gt 0 ]; do
         case $1 in
             --dir|--bin|--models|--version|--source) [ $# -ge 2 ] || die "$1 needs a value" ;;
