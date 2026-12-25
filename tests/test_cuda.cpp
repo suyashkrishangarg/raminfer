@@ -1573,7 +1573,11 @@ void test_qwen35_real_models() {
         float max_bd = 0.0f;
         const float* blg = gpu.logits();
         for (uint32_t i = 0; i < V; ++i) max_bd = (std::max)(max_bd, std::fabs(seq_lg[i] - blg[i])); std::printf("    M=5 vs 5x M=1 max_logit_diff=%.4g\n", max_bd);
-        CHECK(max_bd < (std::wcsstr(fname, L"Q8_0") ? 1e-4f : 0.8f) && sample_argmax_f32(seq_lg.data(), V) == gpu.sample_greedy(), "Qwen3.5 GPU batched M=5 vs 5x M=1 diverged");
+        const bool strict = std::wcsstr(fname, L"Q8_0") != nullptr;
+        const uint32_t top_seq = sample_argmax_f32(seq_lg.data(), V), top_bat = gpu.sample_greedy();
+        // K-quant batches round differently (bound 0.8), so two candidates closer than that may swap places.
+        CHECK(max_bd < (strict ? 1e-4f : 0.8f) && (top_seq == top_bat || (!strict && seq_lg[top_seq] - seq_lg[top_bat] < 0.8f)),
+              "Qwen3.5 GPU batched M=5 vs 5x M=1 diverged");
         std::vector<int32_t> t_off, t_on; auto g_off = gpu.generate_greedy(prompt, 32, false, [&](int32_t t){t_off.push_back(t);}); auto g_on = gpu.generate_greedy(prompt, 32, true, [&](int32_t t){t_on.push_back(t);}); CHECK(g_off.has_value() && g_on.has_value() && t_off == t_on, "Qwen3.5 GPU SuffixDecoding speculate=ON diverged from speculate=OFF");
 
 

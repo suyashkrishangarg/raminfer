@@ -1025,6 +1025,8 @@ Result<void> CudaQwen35Decoder::gemv_mat_act(CUdeviceptr x, const DevMat& w, CUd
         return launch(f_kq_[qi], (panels + 3u) / 4u, 1, 128, args);
     }
     void* args[] = {&qx, &qd, &wp, &y, &m, &n, &k};
+    if (m > kMaxBatch && be_->has_kq_gemm() && n % 8u == 0u)
+        return be_->kq_gemm(4u + static_cast<uint32_t>(qi), qx, qd, wp, y, m, n, k);
     if (f_kq_gemm_tc_[qi] && m >= 9u) {
         return launch(f_kq_gemm_tc_[qi], (panels + 7u) / 8u, (m + 63u) / 64u, 256, args);
     }

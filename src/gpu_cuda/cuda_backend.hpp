@@ -69,6 +69,11 @@ public:
     // bit-identical to the q8p8_gemm_tc kernel. Falls back to that kernel for unusual shapes.
     bool has_q8_gemm() const { return fn_q8_async_ != nullptr; }
     Result<void> q8_gemm(CUdeviceptr x, CUdeviceptr w, CUdeviceptr y, uint32_t m, uint32_t n, uint32_t k);
+    // The same for K-quant panels (type 4, 5 or 6 = Q4_K, Q5_K, Q6_K) with Q8_K activations: codes q [m][k], scales
+    // d [m][k / 256]. Bit-identical to q*k_gemm_tc.
+    bool has_kq_gemm() const { return fn_kq_async_[0] != nullptr; }
+    Result<void> kq_gemm(uint32_t type, CUdeviceptr q, CUdeviceptr d, CUdeviceptr w, CUdeviceptr y, uint32_t m, uint32_t n,
+                         uint32_t k);
     // Tensor Core prompt attention (compute_80+): m query tokens over the BF16 KV cache. Same buffers as the
     // attn_prefill_hd* kernels. The block size adapts to the model's head count and this GPU's size.
     // Prompt tokens per GPU batch: tensor core kernels need larger batches than the older ones to fill the GPU.
@@ -104,6 +109,7 @@ private:
         return nullptr;
     }
 
+    Result<void> ensure_act(size_t bytes);
     Result<void> ensure(DevBuf& b, size_t bytes);
     Result<void> ensure_host(size_t bytes);
     Result<CUdeviceptr> weight_on_device(const void* host, size_t bytes, bool static_weight);
@@ -120,6 +126,7 @@ private:
     CUmodule mod_decode_ = nullptr, mod_qwen35_ = nullptr;
     CUmodule mod_sm80_ = nullptr, mod_attn_sm80_ = nullptr, mod_gemm_sm80_ = nullptr;
     CUfunction fn_q8_act_ = nullptr, fn_q8_async_ = nullptr, fn_q8_tc_ = nullptr;
+    CUfunction fn_kq_sums_ = nullptr, fn_kq_async_[3]{};
     AttnTc attn_tc_[3];
     CUstream stream_ = nullptr;
     CUfunction fn_q8p8_gemm_ = nullptr, fn_q8p8_gemv_ = nullptr, fn_f32_gemm_ = nullptr;

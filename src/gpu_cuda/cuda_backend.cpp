@@ -164,6 +164,11 @@ Result<void> CudaBackend::init() {
             if (auto r = check(api_->cuModuleGetFunction(&fn_q8_act_, mod_gemm_sm80_, "q8_quant_act"), "q8_quant_act"); !r) return r;
             if (auto r = check(api_->cuModuleGetFunction(&fn_q8_async_, mod_gemm_sm80_, "q8p8_gemm_async"), "q8p8_gemm_async"); !r)
                 return r;
+            if (auto r = check(api_->cuModuleGetFunction(&fn_kq_sums_, mod_gemm_sm80_, "q8k_block_sums"), "q8k_block_sums"); !r) return r;
+            const char* kq_async_names[] = {"q4k_gemm_async", "q5k_gemm_async", "q6k_gemm_async"};
+            for (int i = 0; i < 3; ++i)
+                if (auto r = check(api_->cuModuleGetFunction(&fn_kq_async_[i], mod_gemm_sm80_, kq_async_names[i]), kq_async_names[i]); !r)
+                    return r;
         }
         const char* attn_names[] = {"attn_prefill_tc_hd64", "attn_prefill_tc_hd128", "attn_prefill_tc_hd256"};
         for (int i = 0; i < 3; ++i) {
@@ -196,6 +201,28 @@ void CudaBackend::recompute_cache_budget() {
     cache_budget_ = free_b > reserve ? free_b - reserve : 0;
 }
 
+Result<void> CudaBackend::ensure_act(size_t bytes) {
+    if (bytes <= act_buf_.bytes) return {};
+    if (auto r = check(api_->cuStreamSynchronize(stream_), "sync"); !r) return r; // kernels may still read the old buffer
+    return ensure(act_buf_, bytes);
+}
+
+Result<void> CudaBackend::kq_gemm(uint32_t type, CUdeviceptr q, CUdeviceptr d, CUdeviceptr w, CUdeviceptr y, uint32_t m,
+                                  uint32_t n, uint32_t k) {
+    if (type < 4u || type > 6u || !fn_kq_async_[type - 4u] || n % 8u || k % 256u) return fail("cuda: kq_gemm shape");
+    uint32_t g = type == 6u ? 16u : 8u;
+    const uint32_t nsb = k / 256u;
+    const size_t sums = size_t(nsb) * m * g * 2u;
+    if (auto r = ensure_act(sums + size_t(nsb) * ((m + 3u) & ~3u) * 4u); !r) return r;
+    CUdeviceptr s = act_buf_.ptr, dt = s + sums; // sums is a multiple of 16
+    void* sargs[] = {&q, &d, &s, &dt, &m, &k, &g};
+    if (auto r = check(api_->cuLaunchKernel(fn_kq_sums_, nsb, m, 1, 32, 1, 1, 0, stream_, sargs, nullptr), "launch q8k_block_sums"); !r)
+        return r;
+    void* args[] = {&q, &s, &dt, &w, &y, &m, &n, &k};
+    return check(api_->cuLaunchKernel(fn_kq_async_[type - 4u], (m + 63u) / 64u, (n + 63u) / 64u, 1, 128, 1, 1, 0, stream_, args,
+                                      nullptr), "launch kq_gemm_async");
+}
+
 Result<void> CudaBackend::q8_gemm(CUdeviceptr x, CUdeviceptr w, CUdeviceptr y, uint32_t m, uint32_t n, uint32_t k) {
     if (n % 8u || k % 32u || w % 16u || !fn_q8_async_) {
         void* args[] = {&x, &w, &y, &m, &n, &k};
@@ -204,11 +231,7 @@ Result<void> CudaBackend::q8_gemm(CUdeviceptr x, CUdeviceptr w, CUdeviceptr y, u
     }
     const size_t codes = size_t(m) * k;
     const size_t need = codes + size_t(k / 32u) * ((m + 1u) & ~1u) * 8u;
-    if (need > act_buf_.bytes) {
-        // Pending kernels may still read the old buffer.
-        if (auto r = check(api_->cuStreamSynchronize(stream_), "sync"); !r) return r;
-        if (auto r = ensure(act_buf_, need); !r) return r;
-    }
+    if (auto r = ensure_act(need); !r) return r;
     CUdeviceptr q = act_buf_.ptr, d = act_buf_.ptr + codes; // codes is a multiple of 32
     void* qargs[] = {&x, &q, &d, &m, &k};
     if (auto r = check(api_->cuLaunchKernel(fn_q8_act_, (k + 255u) / 256u, m, 1, 32, 1, 1, 0, stream_, qargs, nullptr),
@@ -283,7 +306,8 @@ void CudaBackend::shutdown() {
     mod_attn_sm80_ = nullptr;
     if (mod_gemm_sm80_) api_->cuModuleUnload(mod_gemm_sm80_);
     mod_gemm_sm80_ = nullptr;
-    fn_q8_act_ = fn_q8_async_ = fn_q8_tc_ = nullptr;
+    fn_q8_act_ = fn_q8_async_ = fn_q8_tc_ = fn_kq_sums_ = nullptr;
+    for (CUfunction& f : fn_kq_async_) f = nullptr;
     for (AttnTc& a : attn_tc_) a = AttnTc{};
     for (int i = 0; i < 3; ++i) fn_kq_gemm_tc_[i] = nullptr;
     external_.clear();
