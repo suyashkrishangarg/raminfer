@@ -15,6 +15,14 @@ if(WIN32)
         NOMINMAX
         _CRT_SECURE_NO_WARNINGS
     )
+    if(NOT MSVC)
+        # LLVM-MinGW / GCC: same instruction floor and FP rules as Linux; Windows 11 API level for IoRing;
+        # everything linked statically so the .exe needs no runtime DLLs.
+        add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A00000C)
+        add_compile_options(-march=x86-64-v3 -mtune=generic -ffp-contract=off -fno-strict-aliasing -Wall -Wno-unused-function
+                            -Wno-unused-variable -Wno-unused-but-set-variable -Wno-sign-compare)
+        add_link_options(-static)
+    endif()
 else()
     # Linux (Colab / cloud GPUs): Win32-on-POSIX shim + native I/O, futex parking and System V JIT thunks.
     # x86-64-v3 = AVX2/FMA/F16C/BMI2, the floor every intrinsic path assumes; wider ISAs are picked by the JIT.
