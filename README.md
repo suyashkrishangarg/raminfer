@@ -2,7 +2,12 @@
 
 raminfer has a new name and a new home: **[ramya core](https://github.com/ramyaaiorg/ramya-core)**.
 
-- **Already installed?** It updates itself from here and goes on as ramya core. Your settings, chats and models stay where they are.
+- **Already installed on Linux, or with ramya desktop?** It updates itself and goes on as ramya core. Your settings, chats and models stay where they are.
+- **Already installed on Windows?** raminfer's own update downloads the new version but does not install it. Run this once in PowerShell; from then on it updates itself:
+
+  ```powershell
+  irm https://github.com/ramyaaiorg/ramya-core/releases/latest/download/install.ps1 | iex
+  ```
 - **New?** Get it from [ramyaai.tech/download](https://ramyaai.tech/download).
 - **A question or a problem?** [Write it here](https://github.com/ramyaaiorg/ramya-core/issues).
 
